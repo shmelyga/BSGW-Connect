@@ -14,7 +14,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
-PLUGIN_FILES = ("__init__.py", "client.py", "load.py", "overlay.py", "overlay_names.json", "station_client.py", "README_RU.md")
+PLUGIN_FILES = ("__init__.py", "client.py", "load.py", "overlay.py", "overlay_names.json", "station_client.py", "updater.py", "README_RU.md")
 PLUGIN_DIRECTORY = Path(__file__).resolve().parent / "BSGWConnect"
 ZIP_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 

@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 ENDPOINT = "https://bsgw-75.ru/api/v1/colonization/journal"
 MAX_QUEUED = 2000
 MAX_SPOOL_BYTES = 3 * 1024 * 1024
-VERSION = "0.1.1-alpha.13"
+VERSION = "0.1.1-alpha.16"
 EVENTS = {"ColonisationConstructionDepot", "ColonisationContribution"}
 LOG = logging.getLogger("BSGWConnect")
 
@@ -176,6 +176,7 @@ class JournalQueue:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.enabled = False
+        self.paused = False
         self.token = ""
         self.pending = self._read_spool()
         self.thread = None
@@ -225,8 +226,9 @@ class JournalQueue:
                 except OSError:
                     pass
 
-    def configure(self, *, enabled, token):
+    def configure(self, *, enabled, token, paused=False):
         with self.lock:
+            self.paused = bool(paused)
             self.enabled = bool(enabled and isinstance(token, str) and len(token) >= 32)
             self.token = token if self.enabled else ""
             if self.bind_token and self.enabled:
@@ -254,7 +256,7 @@ class JournalQueue:
     def snapshot(self):
         """Safe user-facing diagnostics: never expose the personal key."""
         with self.lock:
-            return {"status": self.status, "queued": len(self.pending),
+            return {"status": "paused" if self.paused and self.enabled else self.status, "queued": len(self.pending),
                     "last_accepted": dict(self.last_accepted) if self.last_accepted else None,
                     "last_event": dict(self.last_event) if self.last_event else None,
                     "network_diagnostic": (dict(self.last_network_issue)
@@ -268,11 +270,11 @@ class JournalQueue:
                 self.last_event = {"type": entry.get("event"), "time": entry.get("timestamp"),
                                    "market_id": entry.get("MarketID")}
 
-    def enqueue(self, payload):
+    def enqueue(self, payload, *, allow_paused=False):
         if not isinstance(payload, dict) or not self.enabled:
             return False
         with self.lock:
-            if not self.enabled:
+            if not self.enabled or (self.paused and not allow_paused):
                 return False
             previous = list(self.pending)
             event = payload.get("event", {})
@@ -322,7 +324,7 @@ class JournalQueue:
         retry = 4
         while not self.stopping.is_set():
             with self.lock:
-                payload = self.pending[0] if self.pending and self.enabled else None
+                payload = self.pending[0] if self.pending and self.enabled and not self.paused else None
                 token = self.token
                 if payload is not None:
                     self.status = "sending"
