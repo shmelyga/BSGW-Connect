@@ -22,7 +22,7 @@ from .station_client import StationQueue, StationTracker, from_capi, from_market
 from .updater import ManualUpdateChecker, DOWNLOAD_PAGE
 
 
-VERSION = "0.1.1-alpha.15"
+VERSION = "0.1.1-alpha.16"
 _CONTROL = None
 _SOURCE = "BSGWConnectOverlaySource"
 _ENABLED = "BSGWConnectColonisationEnabled"
@@ -100,9 +100,11 @@ def plugin_app(parent):
         _overlay_window = OverlayWindow(parent.winfo_toplevel(), _overlay_data)
         _configure_overlay()
         _overlay_window.start()
-    frame = nb.Frame(parent)
-    nb.Button(frame, text="BSGW Connect", command=lambda: _open_control(parent.winfo_toplevel())).grid(row=1, column=0, sticky="w", padx=4, pady=2)
-    nb.Label(frame, text="v" + VERSION).grid(row=1, column=1, sticky="w", padx=(2, 4), pady=2)
+    # EDMC themes the classic Tk widgets returned by plugin_app automatically.
+    # myNotebook widgets are intended for the light preferences notebook.
+    frame = tk.Frame(parent)
+    tk.Button(frame, text="BSGW Connect", command=lambda: _open_control(parent.winfo_toplevel())).grid(row=0, column=0, sticky="w", padx=4, pady=2)
+    tk.Label(frame, text="v" + VERSION).grid(row=0, column=1, sticky="w", padx=(2, 4), pady=2)
     return frame
 
 
@@ -360,7 +362,7 @@ def plugin_prefs(parent, cmdr, is_beta):
     def show(name):
         for page in pages.values():
             page.grid_remove()
-        pages[name].grid(row=2, column=0, sticky="nsew")
+        pages[name].grid(row=2, column=0, sticky="nw")
         if name == "general":
             _refresh_status()
     def back(page, title, target="home"):
@@ -378,7 +380,7 @@ def plugin_prefs(parent, cmdr, is_beta):
     for index, (name, title, desc) in enumerate(modules):
         tile = _plain_frame(home)
         tile.grid(row=index // 2, column=index % 2, sticky="nsew", padx=4, pady=4)
-        nb.Button(tile, text=title, command=lambda n=name: show(n)).pack(fill="x")
+        nb.Button(tile, text=title, width=24, command=lambda n=name: show(n)).pack(fill="x")
         nb.Label(tile, text=desc).pack(anchor="w", padx=4)
         if name == "colony":
             nb.Checkbutton(tile, text=_label("Модуль включён", "Module enabled"), variable=_module_var).pack(anchor="w")
