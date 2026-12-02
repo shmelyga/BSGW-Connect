@@ -1,0 +1,1650 @@
+{
+  "platinum": {
+    "en": "Platinum",
+    "ru": "Платина"
+  },
+  "palladium": {
+    "en": "Palladium",
+    "ru": "Палладий"
+  },
+  "gold": {
+    "en": "Gold",
+    "ru": "Золото"
+  },
+  "silver": {
+    "en": "Silver",
+    "ru": "Серебро"
+  },
+  "bertrandite": {
+    "en": "Bertrandite",
+    "ru": "Бертрандит"
+  },
+  "indite": {
+    "en": "Indite",
+    "ru": "Индит"
+  },
+  "gallite": {
+    "en": "Gallite",
+    "ru": "Галлит"
+  },
+  "coltan": {
+    "en": "Coltan",
+    "ru": "Колтан"
+  },
+  "uraninite": {
+    "en": "Uraninite",
+    "ru": "Уранинит"
+  },
+  "lepidolite": {
+    "en": "Lepidolite",
+    "ru": "Лепидолит"
+  },
+  "cobalt": {
+    "en": "Cobalt",
+    "ru": "Кобальт"
+  },
+  "rutile": {
+    "en": "Rutile",
+    "ru": "Рутил"
+  },
+  "bauxite": {
+    "en": "Bauxite",
+    "ru": "Боксит"
+  },
+  "water": {
+    "en": "Water",
+    "ru": "Вода"
+  },
+  "beryllium": {
+    "en": "Beryllium",
+    "ru": "Бериллий"
+  },
+  "indium": {
+    "en": "Indium",
+    "ru": "Индий"
+  },
+  "gallium": {
+    "en": "Gallium",
+    "ru": "Галлий"
+  },
+  "tantalum": {
+    "en": "Tantalum",
+    "ru": "Тантал"
+  },
+  "uranium": {
+    "en": "Uranium",
+    "ru": "Уран"
+  },
+  "lithium": {
+    "en": "Lithium",
+    "ru": "Литий"
+  },
+  "titanium": {
+    "en": "Titanium",
+    "ru": "Титан"
+  },
+  "copper": {
+    "en": "Copper",
+    "ru": "Медь"
+  },
+  "aluminium": {
+    "en": "Aluminium",
+    "ru": "Алюминий"
+  },
+  "algae": {
+    "en": "Algae",
+    "ru": "Водоросли"
+  },
+  "fruitandvegetables": {
+    "en": "Fruit and Vegetables",
+    "ru": "Фрукты и овощи"
+  },
+  "grain": {
+    "en": "Grain",
+    "ru": "Зерно"
+  },
+  "animalmeat": {
+    "en": "Animal Meat",
+    "ru": "Мясо животных"
+  },
+  "fish": {
+    "en": "Fish",
+    "ru": "Рыба"
+  },
+  "foodcartridges": {
+    "en": "Food Cartridges",
+    "ru": "Пищевые брикеты"
+  },
+  "syntheticmeat": {
+    "en": "Synthetic Meat",
+    "ru": "Синтетическое мясо"
+  },
+  "tea": {
+    "en": "Tea",
+    "ru": "Чай"
+  },
+  "coffee": {
+    "en": "Coffee",
+    "ru": "Кофе"
+  },
+  "leather": {
+    "en": "Leather",
+    "ru": "Кожа"
+  },
+  "naturalfabrics": {
+    "en": "Natural Fabrics",
+    "ru": "Натуральная ткань"
+  },
+  "syntheticfabrics": {
+    "en": "Synthetic Fabrics",
+    "ru": "Синтетическая ткань"
+  },
+  "polymers": {
+    "en": "Polymers",
+    "ru": "Полимеры"
+  },
+  "semiconductors": {
+    "en": "Semiconductors",
+    "ru": "Полупроводники"
+  },
+  "superconductors": {
+    "en": "Superconductors",
+    "ru": "Сверхпроводники"
+  },
+  "hydrogenfuel": {
+    "en": "Hydrogen Fuel",
+    "ru": "Водородное топливо"
+  },
+  "mineraloil": {
+    "en": "Mineral Oil",
+    "ru": "Нефтепродукты"
+  },
+  "explosives": {
+    "en": "Explosives",
+    "ru": "Взрывчатка"
+  },
+  "pesticides": {
+    "en": "Pesticides",
+    "ru": "Пестициды"
+  },
+  "agriculturalmedicines": {
+    "en": "Agri-Medicines",
+    "ru": "Ветмедикаменты"
+  },
+  "performanceenhancers": {
+    "en": "Performance Enhancers",
+    "ru": "Стимуляторы"
+  },
+  "basicmedicines": {
+    "en": "Basic Medicines",
+    "ru": "Основные лекарства"
+  },
+  "basicnarcotics": {
+    "en": "Narcotics",
+    "ru": "Наркотики"
+  },
+  "tobacco": {
+    "en": "Tobacco",
+    "ru": "Табак"
+  },
+  "beer": {
+    "en": "Beer",
+    "ru": "Пиво"
+  },
+  "wine": {
+    "en": "Wine",
+    "ru": "Вино"
+  },
+  "liquor": {
+    "en": "Liquor",
+    "ru": "Спиртное"
+  },
+  "powergenerators": {
+    "en": "Power Generators",
+    "ru": "Электрогенераторы"
+  },
+  "waterpurifiers": {
+    "en": "Water Purifiers",
+    "ru": "Водоочистители"
+  },
+  "heliostaticfurnaces": {
+    "en": "Microbial Furnaces",
+    "ru": "Микробные печи"
+  },
+  "mineralextractors": {
+    "en": "Mineral Extractors",
+    "ru": "Экстракторы минералов"
+  },
+  "cropharvesters": {
+    "en": "Crop Harvesters",
+    "ru": "Уборочный комбайн"
+  },
+  "marinesupplies": {
+    "en": "Marine Equipment",
+    "ru": "Морское оборудование"
+  },
+  "computercomponents": {
+    "en": "Computer Components",
+    "ru": "Компьютерные компоненты"
+  },
+  "hazardousenvironmentsuits": {
+    "en": "H.E. Suits",
+    "ru": "Защитные костюмы"
+  },
+  "robotics": {
+    "en": "Robotics",
+    "ru": "Роботы"
+  },
+  "autofabricators": {
+    "en": "Auto-Fabricators",
+    "ru": "Автосинтезаторы"
+  },
+  "animalmonitors": {
+    "en": "Animal Monitors",
+    "ru": "Мониторы фауны"
+  },
+  "aquaponicsystems": {
+    "en": "Aquaponic Systems",
+    "ru": "Аквапонные системы"
+  },
+  "advancedcatalysers": {
+    "en": "Advanced Catalysers",
+    "ru": "Улучшенные катализаторы"
+  },
+  "terrainenrichmentsystems": {
+    "en": "Land Enrichment Systems",
+    "ru": "Системы обогащения почвы"
+  },
+  "personalweapons": {
+    "en": "Personal Weapons",
+    "ru": "Личное оружие"
+  },
+  "battleweapons": {
+    "en": "Battle Weapons",
+    "ru": "Военное оружие"
+  },
+  "reactivearmour": {
+    "en": "Reactive Armour",
+    "ru": "Реактивная защита"
+  },
+  "nonlethalweapons": {
+    "en": "Non-Lethal Weapons",
+    "ru": "Нелетальное оружие"
+  },
+  "domesticappliances": {
+    "en": "Domestic Appliances",
+    "ru": "Бытовая техника"
+  },
+  "consumertechnology": {
+    "en": "Consumer Technology",
+    "ru": "Потребительские товары"
+  },
+  "clothing": {
+    "en": "Clothing",
+    "ru": "Одежда"
+  },
+  "slaves": {
+    "en": "Slaves",
+    "ru": "Рабы"
+  },
+  "biowaste": {
+    "en": "Biowaste",
+    "ru": "Биоотходы"
+  },
+  "toxicwaste": {
+    "en": "Toxic Waste",
+    "ru": "Токсичные отходы"
+  },
+  "chemicalwaste": {
+    "en": "Chemical Waste",
+    "ru": "Радиоактивные материалы"
+  },
+  "scrap": {
+    "en": "Scrap",
+    "ru": "Утильсырье"
+  },
+  "progenitorcells": {
+    "en": "Progenitor Cells",
+    "ru": "Прогениторные клетки"
+  },
+  "combatstabilisers": {
+    "en": "Combat Stabilisers",
+    "ru": "Боевые стабилизаторы"
+  },
+  "resonatingseparators": {
+    "en": "Resonating Separators",
+    "ru": "Резонансные сепараторы"
+  },
+  "bioreducinglichen": {
+    "en": "Bioreducing Lichen",
+    "ru": "Лишайник-биоредуктор"
+  },
+  "atmosphericextractors": {
+    "en": "Atmospheric Processors",
+    "ru": "Атмосферный процессор"
+  },
+  "drones": {
+    "en": "Limpets",
+    "ru": "Дрон"
+  },
+  "usscargoblackbox": {
+    "en": "Black Box",
+    "ru": "Черный ящик"
+  },
+  "usscargotradedata": {
+    "en": "Trade Data",
+    "ru": "Торговая информация"
+  },
+  "usscargomilitaryplans": {
+    "en": "Military Plans",
+    "ru": "Военные планы"
+  },
+  "usscargoancientartefact": {
+    "en": "Ancient Artefact",
+    "ru": "Древний артефакт"
+  },
+  "usscargorareartwork": {
+    "en": "Rare Artwork",
+    "ru": "Редкие произведения искусства"
+  },
+  "usscargoexperimentalchemicals": {
+    "en": "Experimental Chemicals",
+    "ru": "Экспериментальные химикаты"
+  },
+  "usscargorebeltransmissions": {
+    "en": "Rebel Transmissions",
+    "ru": "Переговоры повстанцев"
+  },
+  "usscargoprototypetech": {
+    "en": "Prototype Tech",
+    "ru": "Экспериментальная техника"
+  },
+  "usscargotechnicalblueprints": {
+    "en": "Technical Blueprints",
+    "ru": "Промышленные чертежи"
+  },
+  "imperialslaves": {
+    "en": "Imperial Slaves",
+    "ru": "Имперские рабы"
+  },
+  "unknownartifact": {
+    "en": "Thargoid Sensor",
+    "ru": "Таргоидский сенсор"
+  },
+  "airelics": {
+    "en": "AI Relics",
+    "ru": "Фрагменты ИИ"
+  },
+  "hafnium178": {
+    "en": "Hafnium 178",
+    "ru": "Гафний-178"
+  },
+  "painite": {
+    "en": "Painite",
+    "ru": "Пейнит"
+  },
+  "antiquities": {
+    "en": "Antiquities",
+    "ru": "Древние реликвии"
+  },
+  "militaryintelligence": {
+    "en": "Military Intelligence",
+    "ru": "Разведданные"
+  },
+  "osmium": {
+    "en": "Osmium",
+    "ru": "Осмий"
+  },
+  "sap8corecontainer": {
+    "en": "SAP 8 Core Container",
+    "ru": "Контейнер SAP 8 Core"
+  },
+  "trinketsoffortune": {
+    "en": "Trinkets of Hidden Fortune",
+    "ru": "Безделушки таинственной Фортуны"
+  },
+  "wreckagecomponents": {
+    "en": "Wreckage Components",
+    "ru": "Обломки кораблекрушений"
+  },
+  "encripteddatastorage": {
+    "en": "Encrypted Data Storage",
+    "ru": "Зашифрованный носитель данных"
+  },
+  "occupiedcryopod": {
+    "en": "Occupied Escape Pod",
+    "ru": "Спасательная капсула с пассажиром"
+  },
+  "personaleffects": {
+    "en": "Personal Effects",
+    "ru": "Личные вещи"
+  },
+  "comercialsamples": {
+    "en": "Commercial Samples",
+    "ru": "Рекламные образцы"
+  },
+  "tacticaldata": {
+    "en": "Tactical Data",
+    "ru": "Тактические данные"
+  },
+  "assaultplans": {
+    "en": "Assault Plans",
+    "ru": "Планы атак"
+  },
+  "encryptedcorrespondence": {
+    "en": "Encrypted Correspondence",
+    "ru": "Шифрованная переписка"
+  },
+  "diplomaticbag": {
+    "en": "Diplomatic Bag",
+    "ru": "Дипломатическая сумка"
+  },
+  "scientificresearch": {
+    "en": "Scientific Research",
+    "ru": "Материалы исследования"
+  },
+  "scientificsamples": {
+    "en": "Scientific Samples",
+    "ru": "Научные образцы"
+  },
+  "politicalprisoner": {
+    "en": "Political Prisoners",
+    "ru": "Политзаключенные"
+  },
+  "hostage": {
+    "en": "Hostages",
+    "ru": "Заложники"
+  },
+  "largeexplorationdatacash": {
+    "en": "Large Survey Data Cache",
+    "ru": "Большой пакет с данными исследования"
+  },
+  "smallexplorationdatacash": {
+    "en": "Small Survey Data Cache",
+    "ru": "Малый пакет с данными исследования"
+  },
+  "antiquejewellery": {
+    "en": "Antique Jewellery",
+    "ru": "Древние ювелирные украшения"
+  },
+  "preciousgems": {
+    "en": "Precious Gems",
+    "ru": "Драгоценные камни"
+  },
+  "earthrelics": {
+    "en": "Earth Relics",
+    "ru": "Реликвии с Земли"
+  },
+  "genebank": {
+    "en": "Gene Bank",
+    "ru": "Генотека"
+  },
+  "timecapsule": {
+    "en": "Time Capsule",
+    "ru": "Капсула времени"
+  },
+  "cryolite": {
+    "en": "Cryolite",
+    "ru": "Криолит"
+  },
+  "goslarite": {
+    "en": "Goslarite",
+    "ru": "Госларит"
+  },
+  "moissanite": {
+    "en": "Moissanite",
+    "ru": "Муассанит"
+  },
+  "pyrophyllite": {
+    "en": "Pyrophyllite",
+    "ru": "Пирофиллит"
+  },
+  "lanthanum": {
+    "en": "Lanthanum",
+    "ru": "Лантан"
+  },
+  "thallium": {
+    "en": "Thallium",
+    "ru": "Таллий"
+  },
+  "bismuth": {
+    "en": "Bismuth",
+    "ru": "Висмут"
+  },
+  "thorium": {
+    "en": "Thorium",
+    "ru": "Торий"
+  },
+  "ceramiccomposites": {
+    "en": "Ceramic Composites",
+    "ru": "Керамокомпозиты"
+  },
+  "syntheticreagents": {
+    "en": "Synthetic Reagents",
+    "ru": "Синтетические реагенты"
+  },
+  "nerveagents": {
+    "en": "Nerve Agents",
+    "ru": "Агенты нервно-паралит. действия"
+  },
+  "surfacestabilisers": {
+    "en": "Surface Stabilisers",
+    "ru": "Стабилизаторы поверхности"
+  },
+  "bootlegliquor": {
+    "en": "Bootleg Liquor",
+    "ru": "Самогон"
+  },
+  "geologicalequipment": {
+    "en": "Geological Equipment",
+    "ru": "Геологическое оборудование"
+  },
+  "thermalcoolingunits": {
+    "en": "Thermal Cooling Units",
+    "ru": "Термальные охладители"
+  },
+  "buildingfabricators": {
+    "en": "Building Fabricators",
+    "ru": "Строительные синтезаторы"
+  },
+  "mutomimager": {
+    "en": "Muon Imager",
+    "ru": "Мюонное видеоустройство"
+  },
+  "structuralregulators": {
+    "en": "Structural Regulators",
+    "ru": "Конструкционные регуляторы"
+  },
+  "landmines": {
+    "en": "Landmines",
+    "ru": "Мины"
+  },
+  "skimercomponents": {
+    "en": "Skimmer Components",
+    "ru": "Детали оборон. беспилотников"
+  },
+  "evacuationshelter": {
+    "en": "Evacuation Shelter",
+    "ru": "Эвакуационное убежище"
+  },
+  "geologicalsamples": {
+    "en": "Geological Samples",
+    "ru": "Образцы породы"
+  },
+  "metaalloys": {
+    "en": "Meta-Alloys",
+    "ru": "Метасплавы"
+  },
+  "taaffeite": {
+    "en": "Taaffeite",
+    "ru": "Тааффеит"
+  },
+  "jadeite": {
+    "en": "Jadeite",
+    "ru": "Жадеит"
+  },
+  "unstabledatacore": {
+    "en": "Unstable Data Core",
+    "ru": "Нестабильное ядро данных"
+  },
+  "damagedescapepod": {
+    "en": "Damaged Escape Pod",
+    "ru": "Поврежденная спасательная капсула"
+  },
+  "praseodymium": {
+    "en": "Praseodymium",
+    "ru": "Празеодим"
+  },
+  "bromellite": {
+    "en": "Bromellite",
+    "ru": "Бромеллит"
+  },
+  "samarium": {
+    "en": "Samarium",
+    "ru": "Самарий"
+  },
+  "lowtemperaturediamond": {
+    "en": "Low Temperature Diamonds",
+    "ru": "Низкотемпературные алмазы"
+  },
+  "hydrogenperoxide": {
+    "en": "Hydrogen Peroxide",
+    "ru": "Пероксид водорода"
+  },
+  "liquidoxygen": {
+    "en": "Liquid Oxygen",
+    "ru": "Жидкий кислород"
+  },
+  "methanolmonohydratecrystals": {
+    "en": "Methanol Monohydrate Crystals",
+    "ru": "Кристаллы моногидрата метанола"
+  },
+  "lithiumhydroxide": {
+    "en": "Lithium Hydroxide",
+    "ru": "Гидроксид лития"
+  },
+  "methaneclathrate": {
+    "en": "Methane Clathrate",
+    "ru": "Клатрат метана"
+  },
+  "insulatingmembrane": {
+    "en": "Insulating Membrane",
+    "ru": "Изолирующая мембрана"
+  },
+  "cmmcomposite": {
+    "en": "CMM Composite",
+    "ru": "CMM-композит"
+  },
+  "coolinghoses": {
+    "en": "Micro-weave Cooling Hoses",
+    "ru": "Шланги системы охлаждения малых диаметров"
+  },
+  "neofabricinsulation": {
+    "en": "Neofabric Insulation",
+    "ru": "Высокотехнологичная изоляция"
+  },
+  "articulationmotors": {
+    "en": "Articulation Motors",
+    "ru": "Шарнирные моторы"
+  },
+  "hnshockmount": {
+    "en": "HN Shock Mount",
+    "ru": "Разрядная установка HN"
+  },
+  "emergencypowercells": {
+    "en": "Emergency Power Cells",
+    "ru": "Аварийные энергоячейки"
+  },
+  "powerconverter": {
+    "en": "Power Converter",
+    "ru": "Преобразователь энергии"
+  },
+  "powergridassembly": {
+    "en": "Energy Grid Assembly",
+    "ru": "Электросеть в сборе"
+  },
+  "powertransferconduits": {
+    "en": "Power Transfer Bus",
+    "ru": "Энергообменная шина"
+  },
+  "radiationbaffle": {
+    "en": "Radiation Baffle",
+    "ru": "Отражатель излучения"
+  },
+  "exhaustmanifold": {
+    "en": "Exhaust Manifold",
+    "ru": "Выпускной коллектор"
+  },
+  "reinforcedmountingplate": {
+    "en": "Reinforced Mounting Plate",
+    "ru": "Усиленная монтажная плита"
+  },
+  "heatsinkinterlink": {
+    "en": "Heatsink Interlink",
+    "ru": "Радиаторный соединитель"
+  },
+  "magneticemittercoil": {
+    "en": "Magnetic Emitter Coil",
+    "ru": "Спираль магнитного излучателя"
+  },
+  "modularterminals": {
+    "en": "Modular Terminals",
+    "ru": "Модульные терминалы"
+  },
+  "nanobreakers": {
+    "en": "Nanobreakers",
+    "ru": "Нанопрерыватели"
+  },
+  "telemetrysuite": {
+    "en": "Telemetry Suite",
+    "ru": "Телеметрический комплект"
+  },
+  "microcontrollers": {
+    "en": "Micro Controllers",
+    "ru": "Микроконтроллеры"
+  },
+  "iondistributor": {
+    "en": "Ion Distributor",
+    "ru": "Ионный распределитель"
+  },
+  "diagnosticsensor": {
+    "en": "Hardware Diagnostic Sensor",
+    "ru": "Сенсор диагностики оборудования"
+  },
+  "unknownartifact2": {
+    "en": "Thargoid Probe",
+    "ru": "Таргоидский зонд"
+  },
+  "conductivefabrics": {
+    "en": "Conductive Fabrics",
+    "ru": "Проводящая ткань"
+  },
+  "militarygradefabrics": {
+    "en": "Military Grade Fabrics",
+    "ru": "Ткани военного класса"
+  },
+  "advancedmedicines": {
+    "en": "Advanced Medicines",
+    "ru": "Новейшие лекарства"
+  },
+  "medicaldiagnosticequipment": {
+    "en": "Medical Diagnostic Equipment",
+    "ru": "Диагностическое медоборудование"
+  },
+  "survivalequipment": {
+    "en": "Survival Equipment",
+    "ru": "Снаряжение для выживания"
+  },
+  "datacore": {
+    "en": "Data Core",
+    "ru": "Ядро данных"
+  },
+  "mysteriousidol": {
+    "en": "Mysterious Idol",
+    "ru": "Таинственный идол"
+  },
+  "prohibitedresearchmaterials": {
+    "en": "Prohibited Research Materials",
+    "ru": "Запретные материалы исследований"
+  },
+  "antimattercontainmentunit": {
+    "en": "Antimatter Containment Unit",
+    "ru": "Контейнер с антиматерией"
+  },
+  "spacepioneerrelics": {
+    "en": "Space Pioneer Relics",
+    "ru": "Следы первопроходцев космоса"
+  },
+  "fossilremnants": {
+    "en": "Fossil Remnants",
+    "ru": "Ископаемые останки"
+  },
+  "ancientrelic": {
+    "en": "Guardian Relic",
+    "ru": "Реликвия Стражей"
+  },
+  "ancientorb": {
+    "en": "Guardian Orb",
+    "ru": "Сфера Стражей"
+  },
+  "ancientcasket": {
+    "en": "Guardian Casket",
+    "ru": "Шкатулка Стражей"
+  },
+  "ancienttablet": {
+    "en": "Guardian Tablet",
+    "ru": "Табличка Стражей"
+  },
+  "ancienturn": {
+    "en": "Guardian Urn",
+    "ru": "Урна Стражей"
+  },
+  "ancienttotem": {
+    "en": "Guardian Totem",
+    "ru": "Тотем Стражей"
+  },
+  "unknownresin": {
+    "en": "Thargoid Resin",
+    "ru": "Таргоидская смола"
+  },
+  "unknownbiologicalmatter": {
+    "en": "Thargoid Biological Matter",
+    "ru": "Таргоидская биомасса"
+  },
+  "unknowntechnologysamples": {
+    "en": "Thargoid Technology Samples",
+    "ru": "Образцы таргоидских технологий"
+  },
+  "unknownartifact3": {
+    "en": "Thargoid Link",
+    "ru": "Таргоидское звено"
+  },
+  "thargoidheart": {
+    "en": "Thargoid Heart",
+    "ru": "Таргоидское «сердце»"
+  },
+  "thargoidtissuesampletype1": {
+    "en": "Thargoid Cyclops Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Циклоп»"
+  },
+  "thargoidtissuesampletype2": {
+    "en": "Thargoid Basilisk Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Василиск»"
+  },
+  "thargoidtissuesampletype3": {
+    "en": "Thargoid Medusa Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Медуза»"
+  },
+  "thargoidscouttissuesample": {
+    "en": "Thargoid Scout Tissue Sample",
+    "ru": "Образец тканей таргоида-разведчика"
+  },
+  "ancientkey": {
+    "en": "Ancient Key",
+    "ru": "Древний ключ"
+  },
+  "thargoidtissuesampletype4": {
+    "en": "Thargoid Hydra Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Гидра»"
+  },
+  "mtissuesamplefluid": {
+    "en": "Mollusc Fluid",
+    "ru": "Жидкость моллюска"
+  },
+  "mtissuesamplesoft": {
+    "en": "Mollusc Soft Tissue",
+    "ru": "Мягкие ткани моллюска"
+  },
+  "mtissuesamplenerves": {
+    "en": "Mollusc Brain Tissue",
+    "ru": "Мозговое вещество моллюска"
+  },
+  "stissuesamplecells": {
+    "en": "Pod Core Tissue",
+    "ru": "Ткань ядра семянки"
+  },
+  "stissuesamplesurface": {
+    "en": "Pod Dead Tissue",
+    "ru": "Мертвая ткань семянки"
+  },
+  "stissuesamplecore": {
+    "en": "Pod Surface Tissue",
+    "ru": "Поверхностная ткань семянки"
+  },
+  "pparticulatesample": {
+    "en": "Anomaly Particles",
+    "ru": "Аномальные частицы"
+  },
+  "s9tissuesampleshell": {
+    "en": "Pod Tissue",
+    "ru": "Ткань семянки"
+  },
+  "m3tissuesamplemembrane": {
+    "en": "Mollusc Membrane",
+    "ru": "Мембрана моллюска"
+  },
+  "m3tissuesamplemycelium": {
+    "en": "Mollusc Mycelium",
+    "ru": "Мицелий моллюска"
+  },
+  "m3tissuesamplespores": {
+    "en": "Mollusc Spores",
+    "ru": "Споры моллюска"
+  },
+  "s6tissuesamplemesoglea": {
+    "en": "Pod Mesoglea",
+    "ru": "Мезоглея семянки"
+  },
+  "s6tissuesamplecells": {
+    "en": "Pod Outer Tissue",
+    "ru": "Внешняя ткань семянки"
+  },
+  "s6tissuesamplecoenosarc": {
+    "en": "Pod Shell Tissue",
+    "ru": "Ткань оболочки семянки"
+  },
+  "rhodplumsite": {
+    "en": "Rhodplumsite",
+    "ru": "Родплумсайт"
+  },
+  "serendibite": {
+    "en": "Serendibite",
+    "ru": "Серендибит"
+  },
+  "monazite": {
+    "en": "Monazite",
+    "ru": "Монацит"
+  },
+  "musgravite": {
+    "en": "Musgravite",
+    "ru": "Мусгравит"
+  },
+  "benitoite": {
+    "en": "Benitoite",
+    "ru": "Бенитоит"
+  },
+  "grandidierite": {
+    "en": "Grandidierite",
+    "ru": "Грандидьерит"
+  },
+  "alexandrite": {
+    "en": "Alexandrite",
+    "ru": "Александрит"
+  },
+  "opal": {
+    "en": "Void Opal",
+    "ru": "Опал бездны"
+  },
+  "rockforthfertiliser": {
+    "en": "Rockforth Fertiliser",
+    "ru": "Удобрение Rockforth"
+  },
+  "agronomictreatment": {
+    "en": "Agronomic Treatment",
+    "ru": "Средство очистки почвы"
+  },
+  "tritium": {
+    "en": "Tritium",
+    "ru": "Тритий"
+  },
+  "onionheadc": {
+    "en": "Onionhead Gamma Strain",
+    "ru": "Луковая головка, сорт гамма"
+  },
+  "ancientrelictg": {
+    "en": "Unclassified Relic",
+    "ru": "Неопознанная реликвия"
+  },
+  "thargoidtissuesampletype5": {
+    "en": "Thargoid Orthrus Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Орф»"
+  },
+  "thargoidgeneratortissuesample": {
+    "en": "Caustic Tissue Sample",
+    "ru": "Образец едких тканей"
+  },
+  "unocuppiedescapepod": {
+    "en": "Unoccupied Escape Pod",
+    "ru": "Пустая спасательная капсула"
+  },
+  "thargoidtissuesampletype6": {
+    "en": "Thargoid Glaive Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Глефа»"
+  },
+  "thargoidtissuesampletype7": {
+    "en": "Thargoid Scythe Tissue Sample",
+    "ru": "Образец ткани таргоидского корабля «Коса»"
+  },
+  "thargoidtissuesampletype9a": {
+    "en": "Titan Deep Tissue Sample",
+    "ru": "Образец глубокой ткани титана"
+  },
+  "thargoidtissuesampletype9b": {
+    "en": "Titan Tissue Sample",
+    "ru": "Образец ткани титана"
+  },
+  "thargoidtissuesampletype9c": {
+    "en": "Titan Partial Tissue Sample",
+    "ru": "Неполный образец ткани титана"
+  },
+  "thargoidtissuesampletype10a": {
+    "en": "Titan Maw Deep Tissue Sample",
+    "ru": "Образец глубокой ткани пасти титана"
+  },
+  "thargoidtissuesampletype10b": {
+    "en": "Titan Maw Tissue Sample",
+    "ru": "Образец ткани пасти титана"
+  },
+  "thargoidtissuesampletype10c": {
+    "en": "Titan Maw Partial Tissue Sample",
+    "ru": "Неполный образец ткани пасти титана"
+  },
+  "unknownsack": {
+    "en": "Protective Membrane Scrap",
+    "ru": "Остатки защитной мембраны"
+  },
+  "thargoidpod": {
+    "en": "Xenobiological Prison Pod",
+    "ru": "Таргоидская капсула для биоматериалов"
+  },
+  "coralsap": {
+    "en": "Coral Sap",
+    "ru": "Коралловая смола"
+  },
+  "unknownmineral": {
+    "en": "Impure Spire Mineral",
+    "ru": "Неочищенный минерал со шпилей"
+  },
+  "unknownrefinedmineral": {
+    "en": "Semi-Refined Spire Mineral",
+    "ru": "Полуочищенный минерал со шпилей"
+  },
+  "thargoidtitandrivecomponent": {
+    "en": "Titan Drive Component",
+    "ru": "Компонент двигателя титана"
+  },
+  "thargoidcystspecimen": {
+    "en": "Cyst Specimen",
+    "ru": "Образец кисты"
+  },
+  "thargoidbonefragments": {
+    "en": "Bone Fragments",
+    "ru": "Фрагменты кости"
+  },
+  "thargoidorgansample": {
+    "en": "Organ Sample",
+    "ru": "Образец органа"
+  },
+  "steel": {
+    "en": "Steel",
+    "ru": "Сталь"
+  },
+  "haematite": {
+    "en": "Haematite",
+    "ru": "Гематит"
+  },
+  "curatedcommodity": {
+    "en": "Curated Commodity Package",
+    "ru": "Подборка предметов потребления"
+  },
+  "bastnasite": {
+    "en": "Bastnasite",
+    "ru": "Бастнезит"
+  },
+  "deuterium": {
+    "en": "Deuterium",
+    "ru": "Дейтерий"
+  },
+  "diamond": {
+    "en": "Diamond",
+    "ru": "Алмаз"
+  },
+  "helium": {
+    "en": "Helium",
+    "ru": "Гелий"
+  },
+  "helium3": {
+    "en": "Helium-3",
+    "ru": "Гелий-3"
+  },
+  "iridium": {
+    "en": "Iridium",
+    "ru": "Иридий"
+  },
+  "magnesite": {
+    "en": "Magnesite",
+    "ru": "Магнезит"
+  },
+  "olivine": {
+    "en": "Olivine",
+    "ru": "Оливин"
+  },
+  "periclasedunite": {
+    "en": "Periclase Dunite",
+    "ru": "Периклазовый дунит"
+  },
+  "quartzpyroxenite": {
+    "en": "Quartz Pyroxenite",
+    "ru": "Кварцевый пироксенит"
+  },
+  "ruby": {
+    "en": "Ruby",
+    "ru": "Рубин"
+  },
+  "sapphire": {
+    "en": "Sapphire",
+    "ru": "Сапфир"
+  },
+  "thortveitite": {
+    "en": "Thortveitite",
+    "ru": "Тортвейтит"
+  },
+  "eraninpearlwhisky": {
+    "en": "Eranin Pearl Whisky",
+    "ru": "Эранинское жемчужное виски"
+  },
+  "lavianbrandy": {
+    "en": "Lavian Brandy",
+    "ru": "Лавианский бренди"
+  },
+  "hip10175bushmeat": {
+    "en": "HIP 10175 Bush Meat",
+    "ru": "Мясо лесной дичи с HIP 10175"
+  },
+  "albinoquechuamammoth": {
+    "en": "Albino Quechua Mammoth Meat",
+    "ru": "Мясо белого кечуанского мамонта"
+  },
+  "utgaroarmillenialeggs": {
+    "en": "Utgaroar Millennial Eggs",
+    "ru": "Миллениальные яйца с Utgaroar"
+  },
+  "witchhaulkobebeef": {
+    "en": "Witchhaul Kobe Beef",
+    "ru": "Мясо кобе с Witchhaul"
+  },
+  "karsukilocusts": {
+    "en": "Karsuki Locusts",
+    "ru": "Саранча с Karsuki"
+  },
+  "giantirukamasnails": {
+    "en": "Giant Irukama Snails",
+    "ru": "Огромные улитки с Irukama"
+  },
+  "baltahsinevacuumkrill": {
+    "en": "Baltah'sine Vacuum Krill",
+    "ru": "Вакуумный криль с Baltah'sine"
+  },
+  "cetirabbits": {
+    "en": "Ceti Rabbits",
+    "ru": "Кролики с Ceti"
+  },
+  "kachiriginleaches": {
+    "en": "Kachirigin Filter Leeches",
+    "ru": "Очищающие пиявки с Kachirigin"
+  },
+  "lyraeweed": {
+    "en": "Lyrae Weed",
+    "ru": "Трава лираи"
+  },
+  "onionhead": {
+    "en": "Onionhead",
+    "ru": "Луковая головка"
+  },
+  "tarachtorspice": {
+    "en": "Tarach Spice",
+    "ru": "Таракская пряность"
+  },
+  "wolf1301fesh": {
+    "en": "Wolf Fesh",
+    "ru": "Волчья дурь"
+  },
+  "borasetanipathogenetics": {
+    "en": "Borasetani Pathogenetics",
+    "ru": "Боразетанские патогены"
+  },
+  "hip118311swarm": {
+    "en": "HIP 118311 Swarm",
+    "ru": "Рой HIP 118311"
+  },
+  "konggaale": {
+    "en": "Kongga Ale",
+    "ru": "Эль с Kongga"
+  },
+  "wuthielokufroth": {
+    "en": "Wuthielo Ku Froth",
+    "ru": "Пиво Ку с Wuthielo"
+  },
+  "alacarakmoskinart": {
+    "en": "Alacarakmo Skin Art",
+    "ru": "Алакаракмовские татуировки"
+  },
+  "eleuthermals": {
+    "en": "Eleu Thermals",
+    "ru": "Элеусская теплая одежда"
+  },
+  "eshuumbrellas": {
+    "en": "Eshu Umbrellas",
+    "ru": "Зонтики Эшу"
+  },
+  "karetiicouture": {
+    "en": "Karetii Couture",
+    "ru": "Модные вещи от Karetii"
+  },
+  "njangarisaddles": {
+    "en": "Njangari Saddles",
+    "ru": "Седла Njangari"
+  },
+  "anynacoffee": {
+    "en": "Any Na Coffee",
+    "ru": "Кофе Any Na"
+  },
+  "cd75catcoffee": {
+    "en": "CD-75 Kitten Brand Coffee",
+    "ru": "Кошачий кофе CD-75"
+  },
+  "gomanyauponcoffee": {
+    "en": "Goman Yaupon Coffee",
+    "ru": "Кофе Goman Yaupon"
+  },
+  "volkhabbeedrones": {
+    "en": "Volkhab Bee Drones",
+    "ru": "Дроны Volkhab Bee"
+  },
+  "kinagoinstruments": {
+    "en": "Kinago Violins",
+    "ru": "Скрипки Kinago"
+  },
+  "ngunamodernantiques": {
+    "en": "Nguna Modern Antiques",
+    "ru": "Современные древности с Nguna"
+  },
+  "rajukrustoves": {
+    "en": "Rajukru Multi-Stoves",
+    "ru": "Мультипечи Rajukru"
+  },
+  "tiolcewaste2pasteunits": {
+    "en": "Tiolce Waste2Paste Units",
+    "ru": "Устройства «Отход-в-приход» Tiolce"
+  },
+  "chieridanimarinepaste": {
+    "en": "Chi Eridani Marine Paste",
+    "ru": "Морская паста с Chi Eridani"
+  },
+  "esusekucaviar": {
+    "en": "Esuseku Caviar",
+    "ru": "Эсусекусская осетровая икра"
+  },
+  "livehecateseaworms": {
+    "en": "Live Hecate Sea Worms",
+    "ru": "Живые морские черви с Hecate"
+  },
+  "helvetitjpearls": {
+    "en": "Helvetitj Pearls",
+    "ru": "Жемчуг с Helvetitj"
+  },
+  "hip41181squid": {
+    "en": "HIP Proto-Squid",
+    "ru": "Протокальмар с HIP"
+  },
+  "coquimspongiformvictuals": {
+    "en": "Coquim Spongiform Victuals",
+    "ru": "Губковые продукты с Coquim"
+  },
+  "aerialedenapple": {
+    "en": "Eden Apples of Aerial",
+    "ru": "Райские яблоки с Aerial"
+  },
+  "neritusberries": {
+    "en": "Neritus Berries",
+    "ru": "Нерутские ягоды"
+  },
+  "ochoengchillies": {
+    "en": "Ochoeng Chillies",
+    "ru": "Перчик чили с Ochoeng"
+  },
+  "deuringastruffles": {
+    "en": "Deuringas Truffles",
+    "ru": "Трюфели с Deuringas"
+  },
+  "hr7221wheat": {
+    "en": "HR 7221 Wheat",
+    "ru": "Пшеница HR 7221"
+  },
+  "jarouarice": {
+    "en": "Jaroua Rice",
+    "ru": "Жаруйский рис"
+  },
+  "belalansrayleather": {
+    "en": "Belalans Ray Leather",
+    "ru": "Кожа белаланских скатов"
+  },
+  "damnacarapaces": {
+    "en": "Damna Carapaces",
+    "ru": "Панцири с Damna"
+  },
+  "rapabaosnakeskins": {
+    "en": "Rapa Bao Snake Skins",
+    "ru": "Змеиные шкуры с Rapa Bao"
+  },
+  "vanayequirhinofur": {
+    "en": "Vanayequi Ceratomorpha Fur",
+    "ru": "Мех носорогов с Vanayequi"
+  },
+  "bastsnakegin": {
+    "en": "Bast Snake Gin",
+    "ru": "Настойка из бастетовых змей"
+  },
+  "thrutiscream": {
+    "en": "Thrutis Cream",
+    "ru": "Трутисские сливки"
+  },
+  "wulpahyperboresystems": {
+    "en": "Wulpa Hyperbore Systems",
+    "ru": "Гипербурильные системы Wulpa"
+  },
+  "aganipperush": {
+    "en": "Aganippe Rush",
+    "ru": "Аганиппийский кайф"
+  },
+  "terramaterbloodbores": {
+    "en": "Terra Mater Blood Bores",
+    "ru": "Кровяные усилители с Terra Mater"
+  },
+  "holvaduellingblades": {
+    "en": "Holva Duelling Blades",
+    "ru": "Хольванские дуэльные клинки"
+  },
+  "kamorinhistoricweapons": {
+    "en": "Kamorin Historic Weapons",
+    "ru": "Каморинское историческое оружие"
+  },
+  "gilyasignatureweapons": {
+    "en": "Gilya Signature Weapons",
+    "ru": "Именное оружие из системы Gilya"
+  },
+  "deltaphoenicispalms": {
+    "en": "Delta Phoenicis Palms",
+    "ru": "Фениксовые пальмы с Delta"
+  },
+  "toxandjivirocide": {
+    "en": "Toxandji Virocide",
+    "ru": "Токсанджийские вирициды"
+  },
+  "xihecompanions": {
+    "en": "Xihe Biomorphic Companions",
+    "ru": "Биоморфные спутники Xihe"
+  },
+  "sanumameat": {
+    "en": "Sanuma Decorative Meat",
+    "ru": "Декоративное мясо с Sanuma"
+  },
+  "ethgrezeteabuds": {
+    "en": "Ethgreze Tea Buds",
+    "ru": "Чайные бутоны с Ethgreze"
+  },
+  "ceremonialheiketea": {
+    "en": "Ceremonial Heike Tea",
+    "ru": "Церемониальный чай Heike"
+  },
+  "tanmarktranquiltea": {
+    "en": "Tanmark Tranquil Tea",
+    "ru": "Успокаивающий чай Tanmark"
+  },
+  "azcancriformula42": {
+    "en": "AZ Cancri Formula 42",
+    "ru": "Формула 42 AZ Cancri"
+  },
+  "kamitracigars": {
+    "en": "Kamitra Cigars",
+    "ru": "Сигара Kamitra"
+  },
+  "rusanioldsmokey": {
+    "en": "Rusani Old Smokey",
+    "ru": "Старые папиросы Rusani"
+  },
+  "yasokondileaf": {
+    "en": "Yaso Kondi Leaf",
+    "ru": "Лист ясо Конди"
+  },
+  "chateaudeaegaeon": {
+    "en": "Chateau De Aegaeon",
+    "ru": "Шато де Эгеон"
+  },
+  "watersofshintara": {
+    "en": "The Waters of Shintara",
+    "ru": "Воды с Shintara"
+  },
+  "ophiuchiexinoartefacts": {
+    "en": "Ophiuch Exino Artefacts",
+    "ru": "Артефакты офиух экзино"
+  },
+  "bakedgreebles": {
+    "en": "Baked Greebles",
+    "ru": "Печеные гриблы"
+  },
+  "cetiaepyornisegg": {
+    "en": "Aepyornis Egg",
+    "ru": "Яйцо эпиорниса"
+  },
+  "saxonwine": {
+    "en": "Saxon Wine",
+    "ru": "Саксонское вино"
+  },
+  "centaurimegagin": {
+    "en": "Centauri Mega Gin",
+    "ru": "Кентаврский мега-джин"
+  },
+  "anduligafireworks": {
+    "en": "Anduliga Fire Works",
+    "ru": "Андулигские фейерверки"
+  },
+  "bankiamphibiousleather": {
+    "en": "Banki Amphibious Leather",
+    "ru": "Кожа банкийских амфибий"
+  },
+  "cherbonesbloodcrystals": {
+    "en": "Cherbones Blood Crystals",
+    "ru": "Чербонские кровавые кристаллы"
+  },
+  "motronaexperiencejelly": {
+    "en": "Motrona Experience Jelly",
+    "ru": "Мотронское желе"
+  },
+  "geawendancedust": {
+    "en": "Geawen Dance Dust",
+    "ru": "Геавенская танцевальная пыль"
+  },
+  "gerasiangueuzebeer": {
+    "en": "Gerasian Gueuze Beer",
+    "ru": "Герасианское пиво гез"
+  },
+  "haidneblackbrew": {
+    "en": "Haiden Black Brew",
+    "ru": "Гайденовский черный напиток"
+  },
+  "havasupaidreamcatcher": {
+    "en": "Havasupai Dream Catcher",
+    "ru": "Хавасупайский ловец снов"
+  },
+  "burnhambiledistillate": {
+    "en": "Burnham Bile Distillate",
+    "ru": "Бернхемский желчный дистиллят"
+  },
+  "hiporganophosphates": {
+    "en": "HIP Organophosphates",
+    "ru": "Мощные органофосфаты"
+  },
+  "jaradharrepuzzlebox": {
+    "en": "Jaradharre Puzzle Box",
+    "ru": "Джарадхаррская головоломка"
+  },
+  "korrokungpellets": {
+    "en": "Koro Kung Pellets",
+    "ru": "Корокунгские катышки"
+  },
+  "lftvoidextractcoffee": {
+    "en": "Void Extract Coffee",
+    "ru": "Кофе «Экстракт пустоты»"
+  },
+  "honestypills": {
+    "en": "Honesty Pills",
+    "ru": "Пилюли честности"
+  },
+  "noneuclidianexotanks": {
+    "en": "Non Euclidian Exotanks",
+    "ru": "Неевклидовы экзобаки"
+  },
+  "ltthypersweet": {
+    "en": "LTT Hyper Sweet",
+    "ru": "Гиперсладости LTT"
+  },
+  "mechucoshightea": {
+    "en": "Mechucos High Tea",
+    "ru": "Мечукосский кайфочай"
+  },
+  "medbstarlube": {
+    "en": "Medb Starlube",
+    "ru": "Звездная смазка с Medb"
+  },
+  "mokojingbeastfeast": {
+    "en": "Mokojing Beast Feast",
+    "ru": "Мокоджингское зверское яство"
+  },
+  "mukusubiichitinos": {
+    "en": "Mukusubii Chitin-os",
+    "ru": "Мукусубские хитинос"
+  },
+  "mulachigiantfungus": {
+    "en": "Mulachi Giant Fungus",
+    "ru": "Гигатские грибы с Mulachi"
+  },
+  "ngadandarifireopals": {
+    "en": "Ngadandari Fire Opals",
+    "ru": "Нгадандарийские огненные опалы"
+  },
+  "tiegfriessynthsilk": {
+    "en": "Tiegfries Synth Silk",
+    "ru": "Тигфрайский синтешелк"
+  },
+  "uzumokulowgwings": {
+    "en": "Uzumoku Low-G Wings",
+    "ru": "Узумокские крылья для малой гравитации"
+  },
+  "vherculisbodyrub": {
+    "en": "V Herculis Body Rub",
+    "ru": "Скраб с V Herculis"
+  },
+  "wheemetewheatcakes": {
+    "en": "Wheemete Wheat Cakes",
+    "ru": "Уимитские пшеничные галеты"
+  },
+  "vegaslimweed": {
+    "en": "Vega Slimweed",
+    "ru": "Водоросли для похудения с Vega"
+  },
+  "altairianskin": {
+    "en": "Altairian Skin",
+    "ru": "Альтаирская кожа"
+  },
+  "pavoniseargrubs": {
+    "en": "Pavonis Ear Grubs",
+    "ru": "Павлинские ухочерви"
+  },
+  "jotunmookah": {
+    "en": "Jotun Mookah",
+    "ru": "Йотунская моока"
+  },
+  "giantverrix": {
+    "en": "Giant Verrix",
+    "ru": "Гигант Веррикс"
+  },
+  "indibourbon": {
+    "en": "Indi Bourbon",
+    "ru": "Инди-бурбон"
+  },
+  "aroucaconventualsweets": {
+    "en": "Arouca Conventual Sweets",
+    "ru": "Монастырские сладости с Arouca"
+  },
+  "taurichimes": {
+    "en": "Tauri Chimes",
+    "ru": "Колокольчики с Tauri"
+  },
+  "zeesszeantglue": {
+    "en": "Zeessze Ant Grub Glue",
+    "ru": "Зесский муравьиный клей"
+  },
+  "pantaaprayersticks": {
+    "en": "Pantaa Prayer Sticks",
+    "ru": "Пантаские молитвенные палочки"
+  },
+  "fujintea": {
+    "en": "Fujin Tea",
+    "ru": "Фудзинский чай"
+  },
+  "chameleoncloth": {
+    "en": "Chameleon Cloth",
+    "ru": "Ткань-хамелеон"
+  },
+  "orrerianviciousbrew": {
+    "en": "Orrerian Vicious Brew",
+    "ru": "Оррерское жуткое пойло"
+  },
+  "uszaiantreegrub": {
+    "en": "Uszaian Tree Grub",
+    "ru": "Ушжаанский росток дерева"
+  },
+  "momusbogspaniel": {
+    "en": "Momus Bog Spaniel",
+    "ru": "Момусовский болотный спаниель"
+  },
+  "disomacorn": {
+    "en": "Diso Ma Corn",
+    "ru": "Зерна дисо ма"
+  },
+  "leestianeviljuice": {
+    "en": "Leestian Evil Juice",
+    "ru": "Леестийский сок зла"
+  },
+  "bluemilk": {
+    "en": "Azure Milk",
+    "ru": "Лазурное молоко"
+  },
+  "alieneggs": {
+    "en": "Leathery Eggs",
+    "ru": "Кожистые яйца"
+  },
+  "alyabodilysoap": {
+    "en": "Alya Body Soap",
+    "ru": "Алийское мыло для тела"
+  },
+  "vidavantianlace": {
+    "en": "Vidavantian Lace",
+    "ru": "Видавантийский шнурок"
+  },
+  "transgeniconionhead": {
+    "en": "Lucan Onionhead",
+    "ru": "Луканская луковая головка"
+  },
+  "jaquesquinentianstill": {
+    "en": "Jaques Quinentian Still",
+    "ru": "Дистиллятор Жака Квиненциана"
+  },
+  "soontillrelics": {
+    "en": "Soontill Relics",
+    "ru": "Реликвии Сунтилла"
+  },
+  "advert1": {
+    "en": "Ultra-Compact Processor Prototypes",
+    "ru": "Экспериментальные ультракомпактные процессоры"
+  },
+  "thehuttonmug": {
+    "en": "The Hutton Mug",
+    "ru": "Кружка Hutton"
+  },
+  "sothiscrystallinegold": {
+    "en": "Sothis Crystalline Gold",
+    "ru": "Кристаллическое золото системы Sothis"
+  },
+  "masterchefs": {
+    "en": "Master Chefs",
+    "ru": "Мастер-шефы"
+  },
+  "personalgifts": {
+    "en": "Festive Gifts",
+    "ru": "Праздничные подарки"
+  },
+  "crystallinespheres": {
+    "en": "Crystalline Spheres",
+    "ru": "Прозрачные сферы"
+  },
+  "onionheada": {
+    "en": "Onionhead Alpha Strain",
+    "ru": "Луковая головка, сорт альфа"
+  },
+  "onionheadb": {
+    "en": "Onionhead Beta Strain",
+    "ru": "Луковая головка, сорт бета"
+  },
+  "galactictravelguide": {
+    "en": "Galactic Travel Guide",
+    "ru": "Путеводитель галактического путешественника"
+  },
+  "animaleffigies": {
+    "en": "Crom Silver Fesh",
+    "ru": "Кромская серебряная дурь"
+  },
+  "shanscharisorchid": {
+    "en": "Shan's Charis Orchid",
+    "ru": "Орхидея Shan Charis"
+  },
+  "buckyballbeermats": {
+    "en": "Buckyball Beer Mats",
+    "ru": "Подставка под пиво Buckyball"
+  },
+  "harmasilversearum": {
+    "en": "Harma Silver Sea Rum",
+    "ru": "Ром «Серебряное море Harma»"
+  },
+  "platinumaloy": {
+    "en": "Platinum Alloy",
+    "ru": "Платиновый сплав"
+  },
+  "nanomedicines": {
+    "en": "Nanomedicines",
+    "ru": "Нанолекарства"
+  },
+  "duradrives": {
+    "en": "Duradrives",
+    "ru": "Дюрадрайвы"
+  },
+  "apavietii": {
+    "en": "Apa Vietii",
+    "ru": "Apa Vietii"
+  },
+  "classifiedexperimentalequipment": {
+    "en": "Classified Experimental Equipment",
+    "ru": "Засекреченное экспериментальное оборудование"
+  }
+}
