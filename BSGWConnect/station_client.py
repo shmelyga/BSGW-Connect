@@ -212,10 +212,10 @@ class StationQueue:
 
     @property
     def enabled(self):
-        return self.journal.enabled
+        return self.journal.enabled and not self.journal.paused
 
-    def configure(self,enabled,token):
-        self.journal.configure(enabled=enabled,token=token)
+    def configure(self,enabled,token,paused=False):
+        self.journal.configure(enabled=enabled,token=token,paused=paused)
 
     def snapshot(self):
         result=self.journal.snapshot()
@@ -224,7 +224,7 @@ class StationQueue:
 
     def submit(self,job):
         with self.journal.lock:
-            if not self.journal.enabled:
+            if not self.journal.enabled or self.journal.paused:
                 return False
             owner=self.journal.owner_digest
         try:
@@ -248,7 +248,7 @@ class StationQueue:
                 if payload is not None:
                     with self.journal.lock:
                         if self.journal.enabled and owner==self.journal.owner_digest:
-                            self.journal.enqueue(payload)
+                            self.journal.enqueue(payload, allow_paused=True)
             except Exception:
                 # A malformed local file cannot crash the EDMC event callback.
                 with self.journal.lock:
