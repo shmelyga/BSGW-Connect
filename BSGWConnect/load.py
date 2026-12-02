@@ -490,6 +490,7 @@ def _update_panel(parent, row):
             "available": ("Доступна новая версия: ", "New version available: "),
             "ahead": ("У вас сборка новее опубликованной: ", "Your build is newer than the published release: "),
             "http_404": ("Публичная сборка пока недоступна.", "Public release not available yet."),
+            "no_release": ("Публичная сборка пока недоступна.", "Public release not available yet."),
             "network_or_io": ("Не удалось проверить версию.", "Version check failed."),
         }
         pair = messages.get(state, ("Не удалось проверить версию.", "Version check failed."))

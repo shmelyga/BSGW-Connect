@@ -1,0 +1,70 @@
+name: BSGW Connect — build and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build installable ZIP
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -q
+          python3 -m compileall -q BSGWConnect
+          version="$(python3 -c 'from build_release import _declared_version, PLUGIN_DIRECTORY; print(_declared_version(PLUGIN_DIRECTORY / "load.py"))')"
+          python3 -c 'from BSGWConnect.updater import version_key; import sys; version_key(sys.argv[1])' "$version"
+          archive="BSGWConnect-$version.zip"
+          python3 build_release.py --output "artifacts/$archive"
+          python3 -m zipfile -t "artifacts/$archive"
+          (cd artifacts && sha256sum "$archive" > SHA256SUMS.txt)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BSGWConnect-package
+          path: artifacts/
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: connect-public-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BSGWConnect-package
+          path: artifacts
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          archive="BSGWConnect-$VERSION.zip"
+          (cd artifacts && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists. Never overwrite an existing version."
+            exit 1
+          fi
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" --target "$GITHUB_SHA" --draft "${flags[@]}" \
+            --title "BSGW Connect $VERSION" \
+            --notes "Скачайте файл $archive из Assets. Закройте EDMC, распакуйте ZIP в папку plugins, заменив только файлы BSGWConnect, затем запустите EDMC. Не удаляйте настройки и очереди. Alpha: тестовая сборка, серверные возможности зависят от состояния CIC." \
+            "artifacts/$archive" artifacts/SHA256SUMS.txt
+          gh release edit "$tag" --draft=false
