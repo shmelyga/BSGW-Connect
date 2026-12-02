@@ -22,7 +22,7 @@ from .station_client import StationQueue, StationTracker, from_capi, from_market
 from .updater import ManualUpdateChecker, DOWNLOAD_PAGE
 
 
-VERSION = "0.1.1-alpha.14"
+VERSION = "0.1.1-alpha.15"
 _CONTROL = None
 _SOURCE = "BSGWConnectOverlaySource"
 _ENABLED = "BSGWConnectColonisationEnabled"
@@ -87,6 +87,13 @@ def _save_overlay_sort(value):
         _overlay_vars["sort"].set(value)
 
 
+def _plain_frame(parent):
+    """Unlike nb.Frame, this frame does not pre-grid a spacer child."""
+    from tkinter import ttk
+    style = parent.cget("style") or "TFrame"
+    return ttk.Frame(parent, style=style)
+
+
 def plugin_app(parent):
     global _overlay_window
     if _overlay_data is not None:
@@ -94,8 +101,8 @@ def plugin_app(parent):
         _configure_overlay()
         _overlay_window.start()
     frame = nb.Frame(parent)
-    nb.Button(frame, text="BSGW Connect", command=lambda: _open_control(parent.winfo_toplevel())).pack(side="left", padx=4, pady=2)
-    nb.Label(frame, text="v" + VERSION).pack(side="left", padx=(2, 4), pady=2)
+    nb.Button(frame, text="BSGW Connect", command=lambda: _open_control(parent.winfo_toplevel())).grid(row=1, column=0, sticky="w", padx=4, pady=2)
+    nb.Label(frame, text="v" + VERSION).grid(row=1, column=1, sticky="w", padx=(2, 4), pady=2)
     return frame
 
 
@@ -346,16 +353,18 @@ def plugin_prefs(parent, cmdr, is_beta):
     _token_var = tk.StringVar(value=config.get_str(_TOKEN) or "")
     _module_var = tk.IntVar(value=int(not _module_paused()))
 
-    nb.Label(frame, text="BSGW Connect · " + _label("Версия ", "Version ") + VERSION).pack(anchor="w", padx=8, pady=(6, 3))
-    pages = {name: nb.Frame(frame) for name in ("home", "general", "colony", "hud", "keys", "bgs", "power", "explore")}
+    nb.Label(frame, text="BSGW Connect · " + _label("Версия ", "Version ") + VERSION).grid(row=1, column=0, sticky="w", padx=8, pady=(6, 3))
+    frame.columnconfigure(0, weight=1)
+    frame.rowconfigure(2, weight=1)
+    pages = {name: _plain_frame(frame) for name in ("home", "general", "colony", "hud", "keys", "bgs", "power", "explore")}
     def show(name):
         for page in pages.values():
-            page.pack_forget()
-        pages[name].pack(fill="both", expand=True)
+            page.grid_remove()
+        pages[name].grid(row=2, column=0, sticky="nsew")
         if name == "general":
             _refresh_status()
     def back(page, title, target="home"):
-        nav = nb.Frame(page)
+        nav = _plain_frame(page)
         nav.grid(row=0, column=0, columnspan=2, sticky="ew", padx=8, pady=(3, 5))
         nb.Button(nav, text=_label("Назад", "Back"), command=lambda: show(target)).pack(side="left")
         nb.Label(nav, text=title).pack(side="left", padx=8)
@@ -367,7 +376,7 @@ def plugin_prefs(parent, cmdr, is_beta):
         ("explore", _label("Исследования", "Exploration"), _label("В разработке", "Coming later")),
     )
     for index, (name, title, desc) in enumerate(modules):
-        tile = nb.Frame(home)
+        tile = _plain_frame(home)
         tile.grid(row=index // 2, column=index % 2, sticky="nsew", padx=4, pady=4)
         nb.Button(tile, text=title, command=lambda n=name: show(n)).pack(fill="x")
         nb.Label(tile, text=desc).pack(anchor="w", padx=4)
@@ -402,7 +411,7 @@ def plugin_prefs(parent, cmdr, is_beta):
     _status_label.grid(row=7, column=0, columnspan=2, sticky="w", padx=8, pady=(3, 3))
     nb.Button(general, text=_label("Обновить статус", "Refresh status"), command=_refresh_status)\
         .grid(row=8, column=0, sticky="w", padx=8, pady=(0, 8))
-    links = nb.Frame(general)
+    links = _plain_frame(general)
     links.grid(row=9, column=0, columnspan=2, sticky="w", padx=8)
     nb.Button(links, text=_label("Сайт CIC", "CIC website"), command=lambda: webbrowser.open("https://bsgw-75.ru/")).pack(side="left", padx=(0, 4))
     nb.Button(links, text="GitHub", command=lambda: webbrowser.open("https://github.com/shmelyga/BSGW-Connect")).pack(side="left")
@@ -464,12 +473,12 @@ def plugin_prefs(parent, cmdr, is_beta):
 
 def _update_panel(parent, row):
     """Update worker is independent of preferences lifetime; Tk only polls it."""
-    area = nb.Frame(parent)
+    area = _plain_frame(parent)
     area.grid(row=row, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 3))
     nb.Label(area, text=_label("Обновления", "Updates")).pack(anchor="w")
     status = nb.Label(area, text="", wraplength=430, justify="left")
     status.pack(anchor="w")
-    buttons = nb.Frame(area)
+    buttons = _plain_frame(area)
     buttons.pack(anchor="w")
     check = nb.Button(buttons, text=_label("Проверить обновления", "Check for updates"),
                       command=lambda: _updater and _updater.check())

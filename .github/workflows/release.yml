@@ -13,12 +13,14 @@ jobs:
       version: ${{ steps.package.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Tk and virtual display
+        run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb xauth
       - name: Test and build installable ZIP
         id: package
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s tests -q
+          BSGW_REQUIRE_TK=1 xvfb-run -a python3 -m unittest discover -s tests -q
           python3 -m compileall -q BSGWConnect
           version="$(python3 -c 'from build_release import _declared_version, PLUGIN_DIRECTORY; print(_declared_version(PLUGIN_DIRECTORY / "load.py"))')"
           python3 -c 'from BSGWConnect.updater import version_key; import sys; version_key(sys.argv[1])' "$version"
