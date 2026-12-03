@@ -11,20 +11,41 @@ import os
 import tkinter as tk
 import queue
 import threading
+import time
 import webbrowser
 
 import myNotebook as nb
 from config import config
 
 from .client import JournalQueue, journal_payload
-from .overlay import OverlayData, OverlayWindow, target_key, fetch_connect_targets
+from .overlay import OverlayData, OverlayWindow, target_key, fetch_connect_targets, sync_cooperative, fetch_cooperative_cargo, connect_request, find_joinable_sites, change_participation
 from .station_client import StationQueue, StationTracker, from_capi, from_market_file
 from .updater import ManualUpdateChecker, DOWNLOAD_PAGE
 
 
-VERSION = "0.1.1-alpha.16"
+VERSION = "0.1.1-alpha.17"
 _CONTROL = None
 _SOURCE = "BSGWConnectOverlaySource"
+_SYNC = "BSGWConnectSharedTarget"
+_SHARE = "BSGWConnectShareCargo"
+_PRESENCE = "BSGWConnectSharePresence"
+_presence_busy = False
+_presence_due = 0
+_presence_previous = None
+_presence_result = queue.Queue()
+_presence_status = ""
+_sync_state = None
+_sync_token = None
+_sync_busy = False
+_sync_command = None
+_sync_sent = None
+_sync_due = 0
+_sync_generation = 0
+_sync_status = ""
+_sync_timer = None
+_sync_parent = None
+_sync_results = queue.Queue()
+_live_seen = False
 _ENABLED = "BSGWConnectColonisationEnabled"
 _PAUSED = "BSGWConnectColonisationPaused"
 _module_var = None
@@ -50,7 +71,7 @@ _overlay_data = None
 _overlay_window = None
 _overlay_vars = {}
 _OVERLAY = 'BSGWConnectOverlay'
-_OVERLAY_FIELDS = {'system': '', 'market': '', 'pad': 'L', 'opacity': '82',
+_OVERLAY_FIELDS = {'system': '', 'market': '', 'pad': 'auto', 'opacity': '82',
                    'scale': '100', 'x': '24', 'y': '72', 'interact': 'F10', 'collapse': 'F9', 'prev': 'off', 'next': 'off', 'sort': 'near'}
 
 
@@ -67,7 +88,12 @@ def _configure_overlay():
     if _overlay_data is None:
         return
     target = target_key(_overlay_option('system'), _overlay_option('market'))
-    _overlay_data.configure(not _module_paused() and bool(config.get_int(_OVERLAY)), target, _overlay_option('pad'))
+    enabled=not _module_paused() and bool(config.get_int(_OVERLAY))
+    if config.get_int(_SYNC):
+        active=_sync_state["key"] if _sync_state and _sync_token==(config.get_str(_TOKEN) or "") and _sync_state["status"]=="active" else None
+        _overlay_data.configure_server(enabled,active,_overlay_data.effective_pad(_overlay_option('pad')))
+    else:
+        _overlay_data.configure(enabled,target,_overlay_data.effective_pad(_overlay_option('pad')))
     if _overlay_window is not None:
         values = []
         for key in ('opacity', 'scale', 'x', 'y'):
@@ -78,7 +104,106 @@ def _configure_overlay():
         _overlay_window.configure(_english(), *values)
         _overlay_window.configure_hotkeys(*(_overlay_option(k) for k in ("interact", "collapse", "prev", "next")))
         _overlay_window.configure_sort(_overlay_option("sort"), _save_overlay_sort)
-        _overlay_window.source = config.get_str(_SOURCE) or "manual"
+        _overlay_window.source = "server" if config.get_int(_SYNC) else config.get_str(_SOURCE) or "manual"
+
+
+def _presence_tick(token):
+    global _presence_busy,_presence_due,_presence_previous,_presence_status
+    enabled=bool(config.get_int(_PRESENCE)) and not _module_paused() and token.startswith("bsgwc_")
+    try:
+        while True:
+            used,sharing,ok=_presence_result.get_nowait()
+            _presence_busy=False
+            if sharing:
+                _presence_previous=used if ok else _presence_previous
+            elif ok and _presence_previous==used:
+                _presence_previous=None
+            if used==token:
+                _presence_status=_label("Связь подтверждена","Connection confirmed") if sharing and ok else ""
+            if used!=token or sharing!=enabled:
+                _presence_due=0
+    except queue.Empty:
+        pass
+    if _presence_busy:
+        return
+    if _presence_previous and (_presence_previous!=token or not enabled):
+        # Best effort withdrawal; expired reports disappear automatically if unavailable.
+        used,sharing=_presence_previous,False
+    elif enabled and time.monotonic()>=_presence_due:
+        used,sharing=token,True
+    else:
+        return
+    if not sharing and time.monotonic()<_presence_due:
+        return
+    _presence_busy=True
+    _presence_due=time.monotonic()+30
+    def worker():
+        try:
+            result=connect_request(used,"presence",{"sharing":sharing})
+            ok=isinstance(result,dict) and result.get("ok") is True
+        except Exception:
+            ok=False
+        _presence_result.put((used,sharing,ok))
+    threading.Thread(target=worker,daemon=True,name="BSGW connection heartbeat").start()
+
+
+def _sync_tick():
+    # Tk thread owns configuration and widget changes. Network workers return results.
+    global _sync_state,_sync_token,_sync_busy,_sync_command,_sync_sent,_sync_due,_sync_generation,_sync_status,_sync_timer
+    token=config.get_str(_TOKEN) or ""
+    _presence_tick(token)
+    enabled=bool(config.get_int(_SYNC)) and not _module_paused() and bool(token)
+    if _sync_token!=token or not enabled:
+        if _sync_state is not None or _sync_token!=token or _sync_command is not None:
+            _sync_generation+=1
+            _sync_state=None
+            _sync_command=None
+            _sync_sent=None
+            _sync_due=0
+            _sync_token=token
+            _configure_overlay()
+    try:
+        while True:
+            generation, result=_sync_results.get_nowait()
+            _sync_busy=False
+            if generation!=_sync_generation or not enabled:
+                continue
+            if result is None:
+                _sync_status=_label("Нет связи с сервером","Server unavailable")
+                _sync_state=None
+            else:
+                _sync_state,_sync_sent,status,report=result
+                _sync_status=_label("Цель изменилась на сервере; повторите выбор","Target changed on server; select again") if status=="conflict" else _label("Синхронизировано","Synced")
+            _configure_overlay()
+            if _overlay_data is not None:
+                _overlay_data.set_cooperative_report(report if result is not None else None)
+                if _sync_state is not None:
+                    _overlay_data.set_supplier_locks(_sync_state.get("locks"))
+    except queue.Empty:
+        pass
+    if enabled and not _sync_busy and (_sync_command is not None or time.monotonic()>=_sync_due):
+        _sync_busy=True
+        _sync_due=time.monotonic()+30
+        command=_sync_command
+        _sync_command=None
+        cargo,observed,capacity,pad=_overlay_data.cooperative_ship_snapshot() if _overlay_data and _live_seen else (None,0,None,None)
+        sharing=bool(config.get_int(_SHARE)) and _live_seen
+        args=(token,_sync_state,command,sharing,cargo,observed,_sync_sent)
+        generation=_sync_generation
+        def worker():
+            try:
+                state,sent,status=sync_cooperative(*args,capacity=capacity,pad=pad)
+                try:
+                    report=fetch_cooperative_cargo(token,state)
+                except Exception:
+                    report=None
+                result=(state,sent,status,report)
+            except Exception:
+                result=None
+            _sync_results.put((generation,result))
+        threading.Thread(target=worker,daemon=True,name="BSGW shared target").start()
+    if _sync_parent is not None:
+        _sync_timer=_sync_parent.after(1000,_sync_tick)
 
 
 def _save_overlay_sort(value):
@@ -95,11 +220,13 @@ def _plain_frame(parent):
 
 
 def plugin_app(parent):
-    global _overlay_window
+    global _overlay_window,_sync_parent,_sync_timer
     if _overlay_data is not None:
         _overlay_window = OverlayWindow(parent.winfo_toplevel(), _overlay_data)
         _configure_overlay()
         _overlay_window.start()
+        _sync_parent=parent.winfo_toplevel()
+        _sync_timer=_sync_parent.after(1000,_sync_tick)
     # EDMC themes the classic Tk widgets returned by plugin_app automatically.
     # myNotebook widgets are intended for the light preferences notebook.
     frame = tk.Frame(parent)
@@ -119,25 +246,32 @@ def _open_control(parent):
     _CONTROL = window
     window.title("BSGW Connect · " + VERSION)
     window.transient(parent)
-    frame = ttk.Frame(window, padding=8)
+    frame = ttk.Frame(window, padding=10)
     frame.pack(fill="both", expand=True)
+    frame.columnconfigure(0, weight=1)
     if _overlay_window:
         _overlay_window.register_settings(window)
-    sources = {"manual": _label("Вручную / последнее депо", "Manual / latest depot"),
-               "personal": _label("Мои стройки", "My depots"),
-               "fleet": _label("Стройки эскадры", "Squadron depots")}
-    source = tk.StringVar(value=sources.get(config.get_str(_SOURCE), sources["manual"]))
+    enabled = tk.BooleanVar(value=bool(config.get_int(_OVERLAY)))
+    shared = tk.BooleanVar(value=bool(config.get_int(_SYNC)))
+    share_cargo = tk.BooleanVar(value=bool(config.get_int(_SHARE)))
+    presence = tk.BooleanVar(value=bool(config.get_int(_PRESENCE)))
+    advanced = tk.BooleanVar(value=False)
     system = tk.StringVar(value=_overlay_option("system"))
     market = tk.StringVar(value=_overlay_option("market"))
-    enabled = tk.BooleanVar(value=bool(config.get_int(_OVERLAY)))
     selection = tk.StringVar()
-    message = tk.StringVar(value="")
+    message = tk.StringVar()
+    active = tk.StringVar(value="—")
     results = queue.Queue()
-    available = {}
     choices = []
-    busy = False
     list_token = None
+    busy = False
     timers = {}
+    last_refresh = 0
+    participation_busy = False
+    join_rows = []
+    join_system = tk.StringVar()
+    join_selection = tk.StringVar()
+    join_open = tk.BooleanVar(value=False)
 
     def later(name, delay, callback):
         timers[name] = window.after(delay, callback)
@@ -159,141 +293,281 @@ def _open_control(parent):
     window.protocol("WM_DELETE_WINDOW", close)
     window.bind("<Destroy>", cancel_timers, add="+")
 
-    def scope():
-        return next((k for k, v in sources.items() if v == source.get()), "manual")
-
-    def populate(event=None):
-        choices[:] = available.get(scope(), [])
-        picker.configure(values=[key[0] + " · " + name + " · #" + key[1] for key, name in choices])
-        selection.set("")
-        if scope() != "manual":
-            message.set(_label("Выберите стройку из списка", "Select a depot"))
-        else:
-            message.set(_label("Пустые поля — последнее депо", "Empty fields: latest depot"))
-
-    def choose(event=None):
+    def chosen():
         idx = picker.current()
-        if 0 <= idx < len(choices):
-            key, _ = choices[idx]
-            system.set(key[0])
-            market.set(key[1])
+        return choices[idx][0] if 0 <= idx < len(choices) else None
+
+    def same(a,b):
+        return bool(a and b and a[0].casefold()==b[0].casefold() and a[1]==b[1])
+
+    def populate(rows, preserve=None):
+        choices[:] = sorted(rows,key=lambda p:(p[0][0].casefold(),p[1].casefold(),p[0][1]))
+        picker.configure(values=[key[0]+" · "+name for key,name in choices])
+        selection.set("")
+        if preserve:
+            idx=next((i for i,(key,_) in enumerate(choices) if same(key,preserve)),None)
+            if idx is not None:
+                picker.current(idx)
 
     def refresh():
-        nonlocal busy, list_token
-        if busy:
+        nonlocal busy,list_token,last_refresh
+        if busy or participation_busy:
             return
-        if _module_paused():
-            message.set(_label("Модуль приостановлен. Включите его в настройках EDMC.", "Module paused. Enable it in EDMC settings."))
+        last_refresh=time.monotonic()
+        token=config.get_str(_TOKEN) or ""
+        if _module_paused() or not token:
+            list_token=None
+            populate([])
+            message.set(_label("Включите модуль и укажите ключ в настройках EDMC.","Enable module and enter key in EDMC settings."))
             return
-        token = config.get_str(_TOKEN) or ""
-        if not token:
-            message.set(_label("Укажите личный ключ в настройках EDMC", "Set the personal key in EDMC settings"))
-            return
-        busy = True
-        list_token = None
-        available.clear()
-        populate()
-        message.set(_label("Загрузка…", "Loading…"))
+        old=chosen() if list_token==token else None
+        busy=True
+        list_token=None
+        populate([])
+        message.set(_label("Загрузка списка…","Loading depots…"))
         def worker():
             try:
-                results.put((token, fetch_connect_targets(token)))
+                results.put((token,fetch_connect_targets(token)))
             except Exception:
-                results.put((token, None))
-        threading.Thread(target=worker, daemon=True, name="BSGW target list").start()
+                results.put((token,None))
+        threading.Thread(target=worker,daemon=True,name="BSGW target list").start()
         def receive():
-            nonlocal busy, list_token
+            nonlocal busy,list_token
             if not window.winfo_exists():
                 return
             try:
-                used, data = results.get_nowait()
+                used,data=results.get_nowait()
             except queue.Empty:
-                later("receive", 100, receive)
+                later("receive",100,receive)
                 return
-            busy = False
-            available.clear()
-            if _module_paused() or used != (config.get_str(_TOKEN) or "") or data is None:
-                populate()
-                message.set(_label("Список недоступен. Проверьте ключ и сервер.", "List unavailable. Check key and server."))
+            busy=False
+            if _module_paused() or used!=(config.get_str(_TOKEN) or "") or data is None:
+                populate([])
+                message.set(_label("Список недоступен. Проверьте ключ и сервер.","List unavailable. Check key and server."))
                 return
-            list_token = used
-            available.update(data)
-            populate()
-        later("receive", 100, receive)
-
-    def current():
-        target = _overlay_data.snapshot()[0] if _overlay_data else None
-        if target:
-            source.set(sources["manual"])
-            populate()
-            system.set(target[0])
-            market.set(target[1])
+            list_token=used
+            current=_sync_state["key"] if _sync_state and _sync_token==used else None
+            populate(data.get("personal",[]),old or current)
+            message.set(_label("Выберите стройку.","Select a depot.") if choices else _label(
+                "Нет личных строек. Найдите стройку или откройте сайт.","No personal depots. Find a depot or open the website."))
+        later("receive",100,receive)
 
     def copy(value):
         if value:
             try:
                 window.clipboard_clear()
                 window.clipboard_append(value)
-                message.set(_label("Скопировано", "Copied"))
+                message.set(_label("Скопировано","Copied"))
             except tk.TclError:
-                message.set(_label("Буфер обмена недоступен", "Clipboard unavailable"))
+                message.set(_label("Буфер обмена недоступен","Clipboard unavailable"))
+
+    def overlay_option():
+        config.set(_OVERLAY,int(enabled.get()))
+        _configure_overlay()
+
+    def sync_options():
+        global _sync_due,_sync_generation,_sync_state,_sync_command
+        changed=bool(config.get_int(_SYNC))!=bool(shared.get())
+        if changed:
+            _sync_generation+=1
+            _sync_state=_sync_command=None
+        config.set(_SYNC,int(shared.get()))
+        config.set(_SHARE,int(shared.get() and share_cargo.get()))
+        if not shared.get():
+            share_cargo.set(False)
+        consent.configure(state="normal" if shared.get() else "disabled")
+        _sync_due=0
+        _configure_overlay()
 
     def apply():
-        kind = scope()
-        key = target_key(system.get(), market.get())
-        idx = picker.current()
-        if kind != "manual" and (list_token != (config.get_str(_TOKEN) or "")
-                or not key or not 0 <= idx < len(choices) or key != choices[idx][0]):
-            message.set(_label("Сначала выберите активную стройку", "Select an active depot first"))
+        global _sync_command,_sync_due
+        key=chosen()
+        token=config.get_str(_TOKEN) or ""
+        if list_token!=token or not key or busy or _module_paused():
+            message.set(_label("Сначала выберите личную стройку.","Select a personal depot first."))
             return
-        if not key and (system.get().strip() or market.get().strip()):
-            message.set(_label("Укажите систему и MarketID", "Enter system and MarketID"))
+        if not shared.get():
+            shared.set(True)
+            sync_options()
+            message.set(_label("Синхронизация включена. Повторите выбор после подключения.","Sync enabled. Select again after connection."))
             return
-        config.set(_OVERLAY, int(enabled.get()))
-        config.set(_OVERLAY + "system", key[0] if key else "")
-        config.set(_OVERLAY + "market", key[1] if key else "")
-        config.set(_SOURCE, kind)
-        _configure_overlay()
-        message.set(_label("Стройка сохранена. Модуль приостановлен.", "Target saved. Module paused.") if _module_paused() else _label("Стройка закреплена. HUD обновлён.", "Target saved. HUD updated."))
+        if not _sync_state or _sync_token!=token or _sync_busy:
+            message.set(_label("Дождитесь подключения к серверу.","Wait for server connection."))
+            return
+        _sync_command=("set",key,_sync_state["revision"])
+        _sync_due=0
+        message.set(_label("Сохраняем цель…","Saving target…"))
 
-    ttk.Label(frame, text=_label("Источник задачи", "Task source")).grid(row=0, column=0, sticky="w")
-    source_box = ttk.Combobox(frame, textvariable=source, values=list(sources.values()), state="readonly", width=27)
-    source_box.grid(row=0, column=1, sticky="ew")
-    source_box.bind("<<ComboboxSelected>>", populate)
-    picker = ttk.Combobox(frame, textvariable=selection, state="readonly", width=48)
-    picker.grid(row=1, column=0, columnspan=2, sticky="ew", pady=3)
-    picker.bind("<<ComboboxSelected>>", choose)
-    ttk.Button(frame, text=_label("Обновить список", "Refresh list"), command=refresh).grid(row=2, column=0, sticky="w")
-    ttk.Button(frame, text=_label("Текущая стройка HUD", "Current HUD depot"), command=current).grid(row=2, column=1, sticky="e")
-    for row, title, var in ((3, _label("Система", "System"), system), (4, "MarketID", market)):
-        ttk.Label(frame, text=title).grid(row=row, column=0, sticky="w")
-        line = ttk.Frame(frame)
-        line.grid(row=row, column=1, sticky="ew")
-        ttk.Entry(line, textvariable=var, width=30).pack(side="left", fill="x", expand=True)
-        ttk.Button(line, text=_label("Копировать", "Copy"), command=lambda v=var: copy(v.get())).pack(side="left", padx=2)
-    ttk.Checkbutton(frame, text=_label("Оверлей включён", "Overlay enabled"), variable=enabled).grid(row=5, column=0, sticky="w")
-    ttk.Button(frame, text=_label("Применить", "Apply"), command=apply).grid(row=5, column=1, sticky="e")
-    ttk.Label(frame, textvariable=message, wraplength=400).grid(row=6, column=0, columnspan=2, sticky="w")
-    status = ttk.Label(frame, wraplength=400)
-    status.grid(row=7, column=0, columnspan=2, sticky="w")
+    def clear_shared():
+        global _sync_command,_sync_due
+        if shared.get() and _sync_state and _sync_state["key"] and not _sync_busy and _sync_token==(config.get_str(_TOKEN) or ""):
+            _sync_command=("clear",None,_sync_state["revision"])
+            _sync_due=0
+
+    def participation_task(action, key=None):
+        nonlocal participation_busy
+        token = config.get_str(_TOKEN) or ""
+        if participation_busy or busy or _module_paused() or not token:
+            message.set(_label("Подключите Connect или дождитесь обновления.", "Connect or wait for refresh."))
+            return
+        query = join_system.get().strip()
+        if action == "search" and not target_key(query, "1"):
+            message.set(_label("Введите название системы.", "Enter a system name."))
+            return
+        if action != "search" and not key:
+            message.set(_label("Выберите стройку.", "Select a depot."))
+            return
+        participation_busy = True
+        message.set(_label("Запрос к серверу…", "Contacting server…"))
+        def worker():
+            try:
+                result = find_joinable_sites(query) if action == "search" else change_participation(token, action, key)
+                response = (True, result)
+            except Exception:
+                response = (False, None)
+            operation_result.put(response)
+        operation_result = queue.Queue()
+        threading.Thread(target=worker, daemon=True, name="BSGW participation").start()
+        def receive():
+            nonlocal participation_busy
+            if not window.winfo_exists():
+                return
+            try:
+                ok, result = operation_result.get_nowait()
+            except queue.Empty:
+                later("participation", 100, receive)
+                return
+            participation_busy = False
+            if _module_paused() or token != (config.get_str(_TOKEN) or ""):
+                join_rows.clear()
+                join_picker.configure(values=[])
+                join_selection.set("")
+                refresh()
+                return
+            if not ok:
+                message.set(_label("Запрос не выполнен. Проверьте связь, статус стройки и лимит участия.", "Request failed. Check connection, depot status and participation limit."))
+                return
+            if action == "search":
+                join_rows[:] = result
+                join_picker.configure(values=[name for _, name in join_rows])
+                join_selection.set("")
+                if join_rows:
+                    join_picker.current(0)
+                message.set(_label("Выберите стройку для участия.", "Choose a depot to join.") if join_rows else _label("Нет подтверждённых активных строек.", "No confirmed active depots."))
+            else:
+                global _sync_due
+                _sync_due = 0
+                refresh()
+        later("participation", 100, receive)
+
+    def join_selected():
+        idx = join_picker.current()
+        if 0 <= idx < len(join_rows):
+            participation_task("join", join_rows[idx][0])
+
+    def leave_selected():
+        from tkinter import messagebox
+        key = chosen()
+        if key and list_token == (config.get_str(_TOKEN) or "") and messagebox.askyesno(
+                _label("Прекратить участие", "Leave depot"),
+                _label("Убрать выбранную стройку из личного списка? Вклад сохранится.", "Remove selected depot from your list? Contributions are retained."),
+                parent=window):
+            participation_task("leave", key)
+
+    def manual_apply():
+        key=target_key(system.get(),market.get())
+        if not key and (system.get().strip() or market.get().strip()):
+            message.set(_label("Укажите систему и MarketID.","Enter system and MarketID."))
+            return
+        shared.set(False)
+        sync_options()
+        config.set(_OVERLAY+"system",key[0] if key else "")
+        config.set(_OVERLAY+"market",key[1] if key else "")
+        config.set(_SOURCE,"manual")
+        _configure_overlay()
+        message.set(_label("Ручная цель сохранена.","Manual target saved."))
+
+    ttk.Label(frame,text=_label("Активная цель HUD","Active HUD target")).grid(row=0,column=0,sticky="w")
+    ttk.Label(frame,textvariable=active,wraplength=420).grid(row=1,column=0,sticky="w",pady=(0,8))
+    ttk.Label(frame,text=_label("Мои стройки","My depots")).grid(row=2,column=0,sticky="w")
+    picker=ttk.Combobox(frame,textvariable=selection,state="readonly",width=48)
+    picker.grid(row=3,column=0,sticky="ew",pady=3)
+    buttons=ttk.Frame(frame)
+    buttons.grid(row=4,column=0,sticky="ew")
+    ttk.Button(buttons,text=_label("Выбрать цель","Select target"),command=apply).pack(side="left")
+    ttk.Button(buttons,text=_label("Снять цель","Clear target"),command=clear_shared).pack(side="left",padx=3)
+    ttk.Button(buttons,text=_label("Обновить","Refresh"),command=refresh).pack(side="right")
+    ttk.Checkbutton(frame,text=_label("Оверлей включён","Overlay enabled"),variable=enabled,command=overlay_option).grid(row=5,column=0,sticky="w",pady=(8,0))
+    ttk.Checkbutton(frame,text=_label("Синхронизировать цель с сайтом","Sync target with website"),variable=shared,command=sync_options).grid(row=6,column=0,sticky="w")
+    consent=ttk.Checkbutton(frame,text=_label("Передавать нужный груз и вместимость трюма","Share required cargo and own capacity"),variable=share_cargo,command=sync_options)
+    consent.grid(row=7,column=0,sticky="w")
+    def presence_changed():
+        global _presence_due
+        config.set(_PRESENCE,int(presence.get()))
+        _presence_due=0
+    ttk.Checkbutton(frame,text=_label("Показывать статус связи участникам и эскадре","Share connection status with participants and squadron"),
+                    variable=presence,command=presence_changed).grid(row=8,column=0,sticky="w")
+    consent.configure(state="normal" if shared.get() else "disabled")
+    ttk.Button(frame,text=_label("Открыть снабжение на сайте","Open supply website"),command=lambda:webbrowser.open("https://bsgw-75.ru/#my-colonization")).grid(row=9,column=0,sticky="w",pady=(5,0))
+    ttk.Label(frame,textvariable=message,wraplength=420).grid(row=10,column=0,sticky="w",pady=4)
+    status=ttk.Label(frame,wraplength=420)
+    status.grid(row=11,column=0,sticky="w")
+    membership=ttk.Frame(frame)
+    membership.grid(row=15,column=0,sticky="ew")
+    membership.columnconfigure(0,weight=1)
+    search_line=ttk.Frame(membership)
+    search_line.grid(row=0,column=0,sticky="ew")
+    ttk.Entry(search_line,textvariable=join_system,width=30).pack(side="left",fill="x",expand=True)
+    ttk.Button(search_line,text=_label("Найти стройки","Find depots"),command=lambda:participation_task("search")).pack(side="left")
+    join_picker=ttk.Combobox(membership,textvariable=join_selection,state="readonly",width=48)
+    join_picker.grid(row=1,column=0,sticky="ew")
+    ttk.Button(membership,text=_label("Участвовать","Join"),command=join_selected).grid(row=2,column=0,sticky="w")
+    ttk.Button(membership,text=_label("Прекратить участие в выбранной личной стройке","Leave selected personal depot"),command=leave_selected).grid(row=3,column=0,sticky="w")
+    def show_membership():
+        if join_open.get():
+            membership.grid()
+        else:
+            membership.grid_remove()
+    ttk.Checkbutton(frame,text=_label("Добавить / открепить стройку","Join / leave depot"),variable=join_open,command=show_membership).grid(row=14,column=0,sticky="w")
+    show_membership()
+    manual=ttk.Frame(frame)
+    manual.grid(row=13,column=0,sticky="ew")
+    for row,title,var in ((0,_label("Система","System"),system),(1,"MarketID",market)):
+        ttk.Label(manual,text=title).grid(row=row,column=0,sticky="w")
+        line=ttk.Frame(manual)
+        line.grid(row=row,column=1,sticky="ew")
+        ttk.Entry(line,textvariable=var,width=28).pack(side="left",fill="x",expand=True)
+        ttk.Button(line,text=_label("Копировать","Copy"),command=lambda v=var:copy(v.get())).pack(side="left")
+    manual.columnconfigure(1,weight=1)
+    ttk.Button(manual,text=_label("Использовать ручную цель","Use manual target"),command=manual_apply).grid(row=2,column=0,columnspan=2,sticky="w")
+    def show_manual():
+        if advanced.get():
+            manual.grid()
+        else:
+            manual.grid_remove()
+    ttk.Checkbutton(frame,text=_label("Ручная цель / расширенные параметры","Manual target / advanced"),variable=advanced,command=show_manual).grid(row=12,column=0,sticky="w")
+    show_manual()
+
     def update_status():
         nonlocal list_token
         if not window.winfo_exists():
             return
-        target = _overlay_data.snapshot()[0] if _overlay_data else None
-        if list_token is not None and list_token != (config.get_str(_TOKEN) or ""):
-            list_token = None
-            available.clear()
-            populate()
-            message.set(_label("Ключ изменён. Обновите список.", "Key changed. Refresh list."))
-        count = _queue.snapshot()["queued"] if _queue else 0
-        status.configure(text=_label("Текущая цель: ", "Current target: ") + (" / ".join(target) if target else "—")
-                         + _label(" · очередь Journal: ", " · Journal queue: ") + str(count))
-        later("status", 1000, update_status)
-    frame.columnconfigure(1, weight=1)
-    populate()
+        token=config.get_str(_TOKEN) or ""
+        if list_token is not None and list_token!=token:
+            list_token=None
+            populate([])
+        target=_sync_state["key"] if shared.get() and _sync_state and _sync_token==token else (_overlay_data.snapshot()[0] if _overlay_data and not shared.get() else None)
+        name=next((name for key,name in choices if same(key,target)),None)
+        active.set((name+" · "+target[0] if name else target[0]) if target else "—")
+        count=_queue.snapshot()["queued"] if _queue else 0
+        presence.set(bool(config.get_int(_PRESENCE)))
+        status.configure(text=_label("Очередь Journal: ","Journal queue: ")+str(count)+("\n"+_sync_status if shared.get() else "")+
+                         ("\n"+(_presence_status or _label("Ожидаем подтверждение связи","Waiting for heartbeat")) if presence.get() else ""))
+        if token and not _module_paused() and time.monotonic()-last_refresh>=60:
+            refresh()
+        later("status",1000,update_status)
+    refresh()
     update_status()
-    if scope() != "manual":
-        refresh()
 
 
 def _english():
@@ -322,7 +596,16 @@ def plugin_start3(plugin_dir):
 
 
 def plugin_stop():
-    global _queue, _overlay_window, _overlay_data, _station_queue, _CONTROL, _updater
+    global _queue, _overlay_window, _overlay_data, _station_queue, _CONTROL, _updater,_sync_parent,_sync_timer,_sync_generation,_sync_state,_sync_command,_sync_sent,_live_seen
+    _sync_generation+=1
+    _sync_state=_sync_command=_sync_sent=None
+    _live_seen=False
+    if _sync_parent is not None and _sync_timer is not None:
+        try:
+            _sync_parent.after_cancel(_sync_timer)
+        except tk.TclError:
+            pass
+    _sync_parent=_sync_timer=None
     if _CONTROL is not None:
         try:
             _CONTROL.destroy()
@@ -358,12 +641,12 @@ def plugin_prefs(parent, cmdr, is_beta):
     nb.Label(frame, text="BSGW Connect · " + _label("Версия ", "Version ") + VERSION).grid(row=1, column=0, sticky="w", padx=8, pady=(6, 3))
     frame.columnconfigure(0, weight=1)
     frame.rowconfigure(2, weight=1)
-    pages = {name: _plain_frame(frame) for name in ("home", "general", "colony", "hud", "keys", "bgs", "power", "explore")}
+    pages = {name: _plain_frame(frame) for name in ("home", "general", "colony", "hud", "keys", "data", "updates", "diagnostics", "bgs", "power", "explore")}
     def show(name):
         for page in pages.values():
             page.grid_remove()
         pages[name].grid(row=2, column=0, sticky="nw")
-        if name == "general":
+        if name in ("general","diagnostics"):
             _refresh_status()
     def back(page, title, target="home"):
         nav = _plain_frame(page)
@@ -388,11 +671,14 @@ def plugin_prefs(parent, cmdr, is_beta):
             nb.Checkbutton(tile, text=_label("Выключен", "Disabled"), state="disabled").pack(anchor="w")
             back(pages[name], title)
             nb.Label(pages[name], text=_label("Модуль ещё не подключён.", "Module not implemented yet.")).grid(row=1, column=0, sticky="w", padx=8)
-    nb.Button(home, text=_label("Общие настройки", "General settings"), command=lambda: show("general")).grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=5)
+    nb.Button(home, text=_label("Подключение", "Connection"), command=lambda: show("general")).grid(row=2, column=0, columnspan=2, sticky="ew", padx=4, pady=5)
+    for row,name,title in ((4,"data",_label("Передача данных","Data sharing")),(5,"updates",_label("Обновления","Updates")),(6,"diagnostics",_label("Диагностика","Diagnostics"))):
+        nb.Button(home,text=title,command=lambda n=name:show(n)).grid(row=row,column=0,columnspan=2,sticky="ew",padx=4,pady=2)
+        back(pages[name],title)
     nb.Label(home, text=_label("Изменения применяются при сохранении настроек EDMC.", "Changes apply when EDMC settings are saved."), wraplength=420).grid(row=3, column=0, columnspan=2, sticky="w", padx=8)
     home.columnconfigure(0, weight=1)
     home.columnconfigure(1, weight=1)
-    back(general, _label("Общие настройки", "General settings"))
+    back(general, _label("Подключение", "Connection"))
     back(colony, _label("Колонизация", "Colonisation"))
     back(hud, _label("Отображение HUD", "HUD display"), "colony")
     back(keys, _label("Управление HUD", "HUD controls"), "colony")
@@ -409,26 +695,27 @@ def plugin_prefs(parent, cmdr, is_beta):
     nb.Label(general, text=_label("EDDN: используется стандартная передача EDMC, без дублей.",
                                 "EDDN: use EDMC's built-in exporter; no duplicate uploads."))\
         .grid(row=6, column=0, columnspan=2, sticky="w", padx=8, pady=(3, 8))
-    _status_label = nb.Label(general, text="", justify="left", wraplength=480)
+    _status_label = nb.Label(pages["diagnostics"], text="", justify="left", wraplength=480)
     _status_label.grid(row=7, column=0, columnspan=2, sticky="w", padx=8, pady=(3, 3))
-    nb.Button(general, text=_label("Обновить статус", "Refresh status"), command=_refresh_status)\
+    nb.Button(pages["diagnostics"], text=_label("Обновить статус", "Refresh status"), command=_refresh_status)\
         .grid(row=8, column=0, sticky="w", padx=8, pady=(0, 8))
     links = _plain_frame(general)
     links.grid(row=9, column=0, columnspan=2, sticky="w", padx=8)
     nb.Button(links, text=_label("Сайт CIC", "CIC website"), command=lambda: webbrowser.open("https://bsgw-75.ru/")).pack(side="left", padx=(0, 4))
     nb.Button(links, text="GitHub", command=lambda: webbrowser.open("https://github.com/shmelyga/BSGW-Connect")).pack(side="left")
-    _update_panel(home, row=4)
-    nb.Checkbutton(colony, text=_label("Отправлять стройки и сдачи в BSGW CIC",
+    _update_panel(pages["updates"], row=1)
+    nb.Checkbutton(pages["data"], text=_label("Отправлять стройки и сдачи в BSGW CIC",
                                      "Upload depots and contributions to BSGW CIC"),
                    variable=_enabled_var).grid(row=3, column=0, columnspan=2, sticky="w", padx=8)
     _station_var = tk.IntVar(value=int(bool(config.get_int(_STATIONS))))
     _market_file_var = tk.StringVar(value=_market_file())
-    nb.Checkbutton(colony, text=_label("Передавать посещения и рынки в BSGW CIC",
+    nb.Checkbutton(pages["data"], text=_label("Передавать посещения и рынки в BSGW CIC",
                                      "Upload station visits and markets to BSGW CIC"),
                    variable=_station_var).grid(row=4,column=0,columnspan=2,sticky="w",padx=8)
-    nb.Label(colony,text=_label("Файл рынка (если папка Journal перенесена)", "Market file (if Journal folder relocated)"),
+    nb.Label(pages["data"],text=_label("Файл рынка (если папка Journal перенесена)", "Market file (if Journal folder relocated)"),
              wraplength=460).grid(row=5,column=0,columnspan=2,sticky="w",padx=8)
-    nb.EntryMenu(colony,textvariable=_market_file_var,width=48).grid(row=6,column=0,columnspan=2,sticky="ew",padx=8)
+    nb.EntryMenu(pages["data"],textvariable=_market_file_var,width=48).grid(row=6,column=0,columnspan=2,sticky="ew",padx=8)
+    nb.Label(pages["data"],text=_label("Согласие на коллективный груз и вместимость меняется в основном окне Connect. EDDN работает через EDMC.","Change cargo-sharing consent in the main Connect window. EDDN remains in EDMC."),wraplength=420).grid(row=7,column=0,columnspan=2,sticky="w",padx=8)
     _overlay_vars["enabled"] = tk.IntVar(value=int(bool(config.get_int(_OVERLAY))))
     nb.Checkbutton(hud, text=_label("Игровой оверлей стройки (Windows, запросы CIC)",
                                      "Construction overlay (Windows, CIC lookups)"),
@@ -438,7 +725,7 @@ def plugin_prefs(parent, cmdr, is_beta):
              wraplength=460).grid(row=2, column=0, columnspan=2, sticky="w", padx=8)
     for row, (key, title) in enumerate((
         ("system", _label("Система (закрепить)", "System (pin)")),
-        ("market", "MarketID"), ("pad", _label("Площадка (any / M / L)", "Pad (any / M / L)")),
+        ("market", "MarketID"), ("pad", _label("Площадка (auto / any / M / L)", "Pad (auto / any / M / L)")),
         ("opacity", _label("Непрозрачность %", "Opacity %")),
         ("scale", _label("Масштаб %", "Scale %")),
         ("x", _label("Отступ слева, px", "Left offset, px")),
@@ -466,7 +753,7 @@ def plugin_prefs(parent, cmdr, is_beta):
     nb.Button(hud, text=_label("Подставить текущую стройку HUD", "Use current HUD depot"), command=use_current).grid(row=10, column=0, columnspan=2, sticky="w", padx=8)
     nb.Button(colony, text=_label("Отображение и цель HUD", "HUD display and target"), command=lambda: show("hud")).grid(row=7, column=0, columnspan=2, sticky="ew", padx=8, pady=(8, 2))
     nb.Button(colony, text=_label("Горячие клавиши и сортировка", "Hotkeys and sorting"), command=lambda: show("keys")).grid(row=8, column=0, columnspan=2, sticky="ew", padx=8, pady=2)
-    for page in (general, colony, hud, keys):
+    for page in (general, colony, hud, keys, pages["data"], pages["updates"], pages["diagnostics"]):
         page.columnconfigure(0, weight=1)
     show("home")
     return frame
@@ -626,7 +913,11 @@ def prefs_changed(cmdr, is_beta):
         config.set(_PAUSED, int(not bool(_module_var.get())))
     config.set(_ENABLED, int(bool(_enabled_var.get())))
     config.set(_ENGLISH, int(bool(_english_var.get())))
-    config.set(_TOKEN, _token_var.get().strip())
+    new_token=_token_var.get().strip()
+    if new_token!=(config.get_str(_TOKEN) or ""):
+        config.set(_PRESENCE,0)
+        config.set(_SHARE,0)
+    config.set(_TOKEN,new_token)
     if _station_var is not None and _station_queue is not None:
         config.set(_STATIONS, int(bool(_station_var.get())))
         config.set(_MARKET_FILE, _market_file_var.get().strip())
@@ -646,10 +937,18 @@ def prefs_changed(cmdr, is_beta):
 
 
 def journal_entry(cmdr, is_beta, system, station, entry, state):
+    global _live_seen
     if _module_paused():
         return None
     if _overlay_data is not None and not is_beta:
         _overlay_data.observe_cargo(cmdr, entry, state)
+        if _overlay_option('pad') == 'auto':
+            _overlay_data.update_auto_pad()
+    try:
+        from monitor import monitor
+        _live_seen=not is_beta and bool(monitor.is_live_galaxy()) and isinstance(entry,dict) and entry.get("event") not in ("Shutdown","ShutDown","Died","JoinACrew")
+    except Exception:
+        _live_seen=False
     if _station_queue is not None and _station_queue.enabled:
         try:
             from monitor import monitor

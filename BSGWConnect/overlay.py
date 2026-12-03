@@ -99,7 +99,7 @@ def shortages(site):
                   key=lambda item: (-item[1], item[0]))
 
 
-def select_offer(payload, target, pad="L", now=None):
+def select_offer(payload, target, pad="L", now=None, locked=None):
     if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
         return None
     now = time.time() if now is None else now
@@ -130,6 +130,11 @@ def select_offer(payload, target, pad="L", now=None):
                            "distance": distance, "observed": observed,
                            "source": "BSGW" if "bsgw" in source else
                            "EDDN" if "eddn" in source or "ardent" in source else "?"})
+    if locked:
+        candidates=[x for x in candidates if x["system"].casefold()==locked["system"].casefold()
+                    and x["station"].casefold()==locked["station"].casefold()]
+        for x in candidates:
+            x["locked"]=True
     return min(candidates, key=lambda x: (x["distance"], -x["volume"])) if candidates else None
 
 
@@ -144,46 +149,71 @@ def distance_text(offer, english=False):
             " / " + fmt(offer.get("arrival_ls"), 0) + (" ls" if english else " св.с."))
 
 
+# Journal symbols: EDMC edmc_data.py ship_name_map; pad classes: Inara ship catalogue.
+# Unknown hulls fall back to L rather than an unsafe smaller pad.
+SHIP_PADS = {
+    **dict.fromkeys(("adder","cobramkiii","cobramkiv","cobramkv","diamondback","diamondbackxl",
+                     "dolphin","eagle","empire_courier","empire_eagle","hauler","sidewinder",
+                     "viper","viper_mkiv","vulture"),"S"),
+    **dict.fromkeys(("asp","asp_scout","corsair","federation_dropship","federation_dropship_mkii",
+                     "federation_gunship","ferdelance","independant_trader","krait_mkii","krait_light",
+                     "lakonminer","mamba","mandalay","python","python_nx","type6","type8",
+                     "typex","typex_2","typex_3","mediumtransport01"),"M"),
+    **dict.fromkeys(("anaconda","belugaliner","cutter","empire_trader","federation_corvette",
+                     "orca","panthermkii","type7","type9","type9_military","explorer_nx"),"L"),
+}
+
+
+def ship_pad(symbol):
+    return SHIP_PADS.get(symbol.casefold()) if isinstance(symbol,str) else None
+
+
 class CargoState:
     """Only local, current-ship HUD state; never included in an upload."""
     def __init__(self):
         self.ship = None
+        self.pad = None
         self.capacity = None
         self.inventory = None
 
     def observe(self, cmdr, entry, state):
+        """Return True only for a valid inventory of the current ship."""
         if not isinstance(entry, Mapping) or not isinstance(state, Mapping):
-            return
+            self.ship = self.pad = self.capacity = self.inventory = None
+            return False
         kind = entry.get("event")
         if kind in ("Shutdown", "ShutDown", "Died", "JoinACrew") or state.get("Captain") or state.get("Taxi") or state.get("Dropship"):
-            self.ship = self.capacity = self.inventory = None
-            return
+            self.ship = self.pad = self.capacity = self.inventory = None
+            return False
         if kind == "Cargo" and entry.get("Vessel", "Ship") != "Ship":
-            return
+            return False
         ship_id = state.get("ShipID")
         if type(ship_id) is not int or ship_id <= 0 or not cmdr:
-            return
+            self.ship = self.pad = self.capacity = self.inventory = None
+            return False
         identity = (cmdr, ship_id)
-        if identity != self.ship:
-            self.ship, self.capacity, self.inventory = identity, None, None
+        if identity != self.ship or kind == "LoadGame":
+            self.ship, self.capacity, self.inventory, self.pad = identity, None, None, None
+        self.pad = ship_pad(state.get("ShipType"))
         cap = state.get("CargoCapacity")
         if type(cap) is int and 0 <= cap <= 100000:
             self.capacity = cap
         raw = state.get("Cargo")
         if not isinstance(raw, Mapping):
-            return
-        # A default empty dict before the first ship cargo snapshot is not proof of an empty hold.
-        if self.inventory is None and not raw and kind != "Cargo":
-            cargo_json = state.get("CargoJSON")
-            if not isinstance(cargo_json, Mapping) or cargo_json.get("Vessel") != "Ship" or cargo_json.get("Count") != 0:
-                return
+            return False
+        # EDMC can still expose the previous ship's inventory after a ship or
+        # session change. Only a ship Cargo event establishes the new baseline.
+        if self.inventory is None and kind != "Cargo":
+            return False
         normalized = {}
         for name, count in raw.items():
             key = re.sub(r"[^a-z0-9]", "", commodity(name))
             if not key or type(count) is not int or not 0 <= count <= 100000:
-                return
+                self.inventory = None
+                return False
             normalized[key] = normalized.get(key, 0) + count
         self.inventory = normalized
+        return True
 
     def snapshot(self):
         return self.capacity, None if self.inventory is None else dict(self.inventory)
@@ -341,6 +371,201 @@ def fetch_connect_targets(token):
         return normalize_connect_targets(json.loads(body))
 
 
+def find_joinable_sites(system, fetch=fetch_json):
+    """Public Journal-confirmed active depots; no account or key in lookup."""
+    key = target_key(system, "1")
+    if not key:
+        raise ValueError("invalid_system")
+    payload = fetch("/api/v1/colonization/sites", {"system": key[0]})
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict) or data.get("registryAvailable") is not True:
+        raise OSError("registry_unavailable")
+    rows = data.get("sites")
+    if not isinstance(rows, list) or len(rows) > 5000:
+        raise ValueError("invalid_sites")
+    candidates = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") != "active" or row.get("requirementSource") != "journal":
+            continue
+        target = target_key(row.get("system"), row.get("marketId"))
+        if target and target[0].casefold() == key[0].casefold() and normalize_site(row, target):
+            candidates.append(row)
+    return normalize_connect_targets({"targets": {"personal": candidates, "fleet": []}})["personal"]
+
+
+def change_participation(token, action, key, request=None):
+    if action not in ("join", "leave") or not key or target_key(*key) != key:
+        raise ValueError("invalid_participation")
+    result = (request or connect_request)(token, "participation",
+              {"action": action, "system": key[0], "marketId": key[1]})
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise ValueError("invalid_participation_response")
+    return True
+
+
+def connect_request(token, route, payload=None):
+    """Fixed HTTPS endpoints; never redirect or put a personal key in a URL."""
+    import requests
+    if route not in ("target", "cargo", "presence", "participation") or not isinstance(token,str) or not token or len(token)>160:
+        raise ValueError("invalid_connect_request")
+    kwargs = dict(headers={"Authorization":"Bearer "+token},timeout=(5,15),verify=True,
+                  allow_redirects=False,stream=True)
+    if payload is not None:
+        kwargs["json"] = payload
+    request = requests.get if payload is None else requests.post
+    with request("https://bsgw-75.ru/api/v1/auth/connect/"+route, **kwargs) as response:
+        if response.status_code != 200:
+            raise OSError("connect_"+str(response.status_code))
+        body=bytearray()
+        for chunk in response.iter_content(16384):
+            body.extend(chunk)
+            if len(body)>2*1024*1024:
+                raise ValueError("connect_response_too_large")
+        return json.loads(body)
+
+
+def normalize_active_target(raw):
+    if (not isinstance(raw,dict) or not isinstance(raw.get("accountId"),str)
+            or type(raw.get("revision")) is not int or raw["revision"]<0
+            or raw.get("targetStatus") not in ("none","active","unknown","completed","failed")):
+        raise ValueError("invalid_active_target")
+    target=raw.get("target")
+    key=target_key(target.get("system"),target.get("marketId")) if isinstance(target,dict) else None
+    if (target is not None and not key) or (key is None)!=(raw["targetStatus"]=="none"):
+        raise ValueError("invalid_active_target")
+    suppliers=raw.get("suppliers")
+    locks=None
+    if isinstance(suppliers,dict) and isinstance(suppliers.get("locks"),dict):
+        locks={}
+        for k,v in suppliers["locks"].items():
+            if commodity(k)==k and isinstance(v,dict) and all(isinstance(v.get(f),str) and 1<=len(v[f])<=120 and v[f].isprintable() for f in ("system","station")):
+                locks[k]={"system":v["system"],"station":v["station"]}
+    return {"accountId":raw["accountId"],"revision":raw["revision"],"key":key,
+            "status":raw["targetStatus"],"locks":locks}
+
+
+def target_cargo(site, inventory):
+    """Canonical Journal IDs only; do not transmit the rest of the ship hold."""
+    if not site or site["status"]!="active" or inventory is None:
+        return None
+    return {key:inventory[compact] for key,need in shortages(site)
+            for compact in [re.sub(r"[^a-z0-9]","",key)]
+            if need>0 and inventory.get(compact,0)>0}
+
+
+def sync_cooperative(token, prior, command, sharing, cargo, observed_ms, last_sent,
+                     request=connect_request, fetch=fetch_json, capacity=None, pad=None):
+    """Single worker iteration; no Tk or disk calls. Commands use last seen revision."""
+    state=normalize_active_target(request(token,"target"))
+    if command is not None:
+        action,key,revision=command
+        if prior is None or prior["accountId"]!=state["accountId"] or revision!=state["revision"]:
+            return state,last_sent,"conflict"
+        state=normalize_active_target(request(token,"target",{"action":action,"revision":str(revision),
+            "system":key[0] if key else "","marketId":key[1] if key else ""}))
+    key=state["key"]
+    marker=(state["accountId"],state["revision"],observed_ms,sharing)
+    now=int(time.time()*1000)
+    fresh=sharing and key and state["status"]=="active" and cargo is not None and now-180000<observed_ms<=now+15000
+    same_revision=last_sent is not None and last_sent[0:2]==marker[0:2]
+    if fresh and marker!=last_sent and (not same_revision or observed_ms>last_sent[2]):
+        manifest=fetch("/api/v1/colonization/sites",{"system":key[0]})
+        candidates=manifest.get("data",{}).get("sites",[])
+        site=next((v for v in (normalize_site(row,key) for row in candidates) if v),None)
+        goods=target_cargo(site,cargo)
+        if goods is not None:
+            payload={"revision":state["revision"],"observedAt":observed_ms,"sharing":True,"goods":goods}
+            if type(capacity) is int and 1<=capacity<=100000:
+                payload["capacity"]=capacity
+            if pad in ("S","M","L"):
+                payload["pad"]=pad
+            request(token,"cargo",payload)
+            last_sent=marker
+    elif not fresh and same_revision and last_sent[3]:
+        revoked_at=max(now,last_sent[2]+1)
+        request(token,"cargo",{"revision":state["revision"],"observedAt":revoked_at,"sharing":False,"goods":{}})
+        last_sent=(state["accountId"],state["revision"],revoked_at,False)
+    return state,last_sent,"ready"
+
+
+def fetch_cooperative_cargo(token,state,request=connect_request):
+    """Read only the current server target. Expiry uses elapsed monotonic time."""
+    if not state or state["status"]!="active" or not state["key"]:
+        return None
+    started=time.monotonic()
+    raw=request(token,"cargo")
+    if not isinstance(raw,dict) or raw.get("revision")!=state["revision"]:
+        raise ValueError("cargo_revision")
+    target=raw.get("target")
+    key=target_key(target.get("system"),target.get("marketId")) if isinstance(target,dict) else None
+    if key!=state["key"]:
+        raise ValueError("cargo_target")
+    now=raw.get("serverTime")
+    goods,pilots=raw.get("goods"),raw.get("pilots")
+    if (type(now) is not int or not isinstance(goods,list) or len(goods)>100
+            or not isinstance(pilots,list) or len(pilots)>5000):
+        raise ValueError("cargo_format")
+    remaining={}
+    for row in goods:
+        k=commodity(row.get("id")) if isinstance(row,dict) else ""
+        v=row.get("remaining") if isinstance(row,dict) else None
+        if not k or k in remaining or type(v) is not int or not 0<=v<=1000000000:
+            raise ValueError("cargo_goods")
+        if v:
+            remaining[k]=v
+    participants=[]
+    own_seen=False
+    for p in pilots:
+        if not isinstance(p,dict):
+            raise ValueError("cargo_pilot")
+        name,own,expiry,values=p.get("name"),p.get("own"),p.get("expiresAt"),p.get("goods")
+        if (not isinstance(name,str) or not 1<=len(name)<=120 or not name.isprintable()
+                or type(own) is not bool or type(expiry) is not int or not isinstance(values,dict)
+                or len(values)>100 or own and own_seen):
+            raise ValueError("cargo_pilot")
+        own_seen=own_seen or own
+        if any(commodity(k)!=k or type(v) is not int or not 0<=v<=1000000 for k,v in values.items()):
+            raise ValueError("cargo_quantities")
+        deadline=started+min(180,max(0,(expiry-now)/1000))
+        participants.append((name,own,deadline,{k:v for k,v in values.items() if k in remaining and v>0}))
+    roster=raw.get("participants")
+    count=len(roster) if isinstance(roster,list) and len(roster)<=5000 else None
+    return {"target":key,"revision":state["revision"],"remaining":remaining,
+            "pilots":participants,"participantCount":count,"deadline":started+90}
+
+
+def cooperative_hud_rows(site,inventory,report,now=None):
+    """Keep actual Journal shortage, own cargo and other pilots separate."""
+    now=time.monotonic() if now is None else now
+    rows=shortages(site)
+    valid=bool(report and site and report["target"]==site["target"]
+               and report["deadline"]>now and report["remaining"]==dict(rows))
+    pilots=[p for p in report["pilots"] if p[2]>now] if valid else []
+    own_report=next((p for p in pilots if p[1]),None)
+    result={}
+    for key,need in rows:
+        local=None if inventory is None else inventory.get(re.sub(r"[^a-z0-9]","",key),0)
+        own=local if local is not None else own_report[3].get(key,0) if own_report else None
+        carriers=[(p[0],p[3].get(key,0)) for p in pilots if not p[1] and p[3].get(key,0)>0]
+        other=sum(n for _,n in carriers)
+        result[key]={"remaining":need,"own":own,"other":other if carriers else None,
+                     "buy":max(0,need-(own or 0)-other),"carriers":carriers}
+    return result,valid
+
+
+def hud_carrier_page(item, english=False, requested_page=None):
+    """Two lines per page; full names remain accessible without unbounded HUD growth."""
+    names=[]
+    if item["own"] is not None and item["own"]>0:
+        names.append(("Me" if english else "Я",item["own"]))
+    names.extend(item["carriers"])
+    pages=max(1,math.ceil(len(names)/2))
+    page=0 if requested_page is None else min(max(0,requested_page),pages-1)
+    lines=[name+" · "+str(tons)+(" t" if english else " т") for name,tons in names[page*2:page*2+2]]
+    total=(item["own"] or 0)+(item["other"] or 0)
+    return total,lines,page,pages,len(names)
+
+
 class OverlayData:
     def __init__(self, fetch=fetch_json):
         self.fetch = fetch
@@ -352,26 +577,104 @@ class OverlayData:
         self.next_poll = 0
         self.cancel = threading.Event()
         self.cargo = CargoState()
+        self.cargo_observed_ms = 0
+        self.server_mode = False
+        self.cooperative_report = None
+        self.supplier_locks = {}
 
     def observe_cargo(self, cmdr, entry, state):
         with self.lock:
-            self.cargo.observe(cmdr, entry, state)
+            valid=self.cargo.observe(cmdr, entry, state)
+            # Never refresh the timestamp using an SRV event or an unverified ship.
+            event_ms=int(stamp(entry.get("timestamp"))*1000) if isinstance(entry,Mapping) else 0
+            if self.cargo.inventory is None:
+                self.cargo_observed_ms=0
+            elif valid and event_ms>0:
+                self.cargo_observed_ms=max(self.cargo_observed_ms,event_ms)
 
     def cargo_snapshot(self):
         with self.lock:
             return self.cargo.snapshot()
 
+    def cooperative_snapshot(self):
+        with self.lock:
+            capacity,inventory=self.cargo.snapshot()
+            return inventory,self.cargo_observed_ms,capacity
+
+    def cooperative_ship_snapshot(self):
+        with self.lock:
+            capacity,inventory=self.cargo.snapshot()
+            return inventory,self.cargo_observed_ms,capacity,self.cargo.pad
+
+    def effective_pad(self, preference):
+        with self.lock:
+            if preference == "auto":
+                return {"S":"any","M":"M","L":"L"}.get(self.cargo.pad,"L")
+            return preference if preference in ("any","M","L") else "L"
+
+    def update_auto_pad(self):
+        with self.lock:
+            pad={"S":"any","M":"M","L":"L"}.get(self.cargo.pad,"L")
+            if pad!=self.pad:
+                self.cancel.set()
+                self.cancel=threading.Event()
+                self.pad=pad
+                self.offers={}
+                self.next_poll=0
+
+    def set_supplier_locks(self,locks):
+        if locks is None:
+            return
+        with self.lock:
+            if self.server_mode and locks!=self.supplier_locks:
+                self.cancel.set()
+                self.cancel=threading.Event()
+                self.supplier_locks=dict(locks)
+                self.offers={}
+                self.next_poll=0
+
+    def supplier_lock_snapshot(self):
+        with self.lock:
+            return dict(self.supplier_locks)
+
+    def set_cooperative_report(self, report):
+        with self.lock:
+            self.cooperative_report=report if self.server_mode and report and report["target"]==self.target else None
+
+    def cooperative_view(self,site,inventory):
+        with self.lock:
+            return cooperative_hud_rows(site,inventory,self.cooperative_report if self.server_mode else None)
+
+    def cooperative_counts(self,site):
+        with self.lock:
+            report=self.cooperative_report if self.server_mode else None
+            now=time.monotonic()
+            if not report or not site or report["target"]!=site["target"] or report["deadline"]<=now:
+                return None,None
+            return report.get("participantCount"),sum(p[2]>now for p in report["pilots"])
+
+    def configure_server(self, enabled, pinned, pad="L"):
+        with self.lock:
+            pad=pad if pad in ("any","M","L") else "L"
+            if not self.server_mode or pinned!=self.pinned or pad!=self.pad or not enabled:
+                self._reset(pinned)
+            self.server_mode=True
+            self.enabled,self.pinned,self.pad=enabled,pinned,pad
+
     def _reset(self, target):
         self.cancel.set()
         self.cancel = threading.Event()
         self.target, self.site, self.offers = target, None, {}
+        self.cooperative_report = None
+        self.supplier_locks = {}
         self.next_poll = 0
 
     def configure(self, enabled, pinned=None, pad="L"):
         with self.lock:
             pad = pad if pad in ("any", "M", "L") else "L"
-            if pinned != self.pinned or pad != self.pad:
-                self._reset(pinned or self.target)
+            if self.server_mode or pinned != self.pinned or pad != self.pad:
+                self._reset(pinned if self.server_mode else pinned or self.target)
+            self.server_mode=False
             if not enabled:
                 self._reset(pinned)
             self.enabled, self.pinned, self.pad = enabled, pinned, pad
@@ -381,7 +684,7 @@ class OverlayData:
         if not site:
             return
         with self.lock:
-            if not self.enabled or (self.pinned and site["target"] != self.pinned):
+            if not self.enabled or (self.server_mode and not self.pinned) or (self.pinned and site["target"] != self.pinned):
                 return
             if self.target != site["target"]:
                 self._reset(site["target"])
@@ -436,6 +739,7 @@ class OverlayData:
                     break
                 with self.lock:
                     previous = self.offers.get(key)
+                    locked = self.supplier_locks.get(key) if self.server_mode else None
                     if previous and time.monotonic() - previous[0] < 300:
                         continue
                 try:
@@ -443,7 +747,7 @@ class OverlayData:
                         {"commodity": key, "reference": target[0], "radius": 150,
                          "mode": "buy", "min_volume": 1, "max_age": 7,
                          "carriers": "exclude", "pad": pad, "sort": "distance"})
-                    offer = select_offer(result, target, pad)
+                    offer = select_offer(result, target, pad, locked=locked)
                 except Exception:
                     offer = previous[1] if previous else None
                 with self.lock:
@@ -672,6 +976,9 @@ class OverlayWindow:
         self.settings_mouse_held = False
         self.copy_widgets = []
         self.source = "manual"
+        self.carrier_detail = None
+        self.carrier_page = 0
+        self.carrier_context = None
         if os.name == "nt":
             try:
                 self.game = WindowsGame()
@@ -756,7 +1063,16 @@ class OverlayWindow:
             self.drawn = None
         return "break"
 
+    def _click_carriers(self,key,page,event=None):
+        if self.interactive and not self.collapsed:
+            self.carrier_detail=key if page is not None else None
+            self.carrier_page=page if page is not None else 0
+            self.drawn=None
+        return "break"
+
     def configure_hotkeys(self, interaction, collapse, previous, following):
+        if self.hotkey_names==(interaction,collapse,previous,following):
+            return
         self.hotkey_names = (interaction, collapse, previous, following)
         bindings = tuple(parse_hotkey(v) for v in self.hotkey_names)
         seen = set()
@@ -839,8 +1155,13 @@ class OverlayWindow:
         self.data.poll()
         x, y, width, height = game
         rows = shortages(site)
+        supplier_locks=self.data.supplier_lock_snapshot()
         font_size = max(8, round(10 * self.scale / 100))
-        capacity = min(16, max(3, (height - 180) // (font_size * 3)))
+        cargo_capacity, inventory = self.data.cargo_snapshot()
+        cooperative, shared_ready = self.data.cooperative_view(site,inventory)
+        participant_count,fresh_count=self.data.cooperative_counts(site)
+        # Bound pagination for the supplier row, market details, names and expansion controls.
+        capacity = min(7, max(1, (height - 240) // max(1,font_size * 9)))
         pages = grouped_pages(rows, offers, capacity, sort=self.supplier_sort)
         page_count = len(pages)
         self.page_count = page_count
@@ -855,13 +1176,19 @@ class OverlayWindow:
         page = self.pages.choose(target, page_count, previous and not self.collapsed,
                                  following and not self.collapsed)
         subset = pages[page]
-        cargo_capacity, inventory = self.data.cargo_snapshot()
-        aboard, held, trips = cargo_summary(rows, cargo_capacity, inventory)
+        context=(target,page,self.supplier_sort)
+        if context!=self.carrier_context:
+            self.carrier_context=context
+            self.carrier_detail=None
+            self.carrier_page=0
+        aboard, held, _ = cargo_summary(rows, cargo_capacity, inventory)
+        trips = math.ceil(sum(v["buy"] for v in cooperative.values())/cargo_capacity) if cargo_capacity else None
         copied = time.monotonic() < self.copied_until
         display = (target, site, subset if not self.collapsed else None, page, page_count,
                    self.english, self.opacity, self.scale, width, self.collapsed,
                    self.copied_value if copied else None, self.interactive, cargo_capacity, inventory,
-                   self.supplier_sort, self.settings_mode, self.source, int(time.time() // 60))
+                   self.supplier_sort, self.settings_mode, self.source, cooperative, shared_ready, supplier_locks,
+                   participant_count,fresh_count,self.carrier_detail,self.carrier_page,int(time.time() // 60))
         self.phase = "tk_create"
         import tkinter as tk
         if not self.window:
@@ -920,7 +1247,7 @@ class OverlayWindow:
             def plain_part(parent, text, color=fg):
                 tk.Label(parent, text=text, bg=bg, fg=color, padx=0, pady=0,
                          font=("Segoe UI", font_size)).pack(side="left")
-            source_label = {"personal": (" · PERSONAL" if en else " · ЛИЧНАЯ"), "fleet": (" · FLEET" if en else " · ШТАБ")}.get(self.source, "")
+            source_label = {"personal": (" · PERSONAL" if en else " · ЛИЧНАЯ"), "fleet": (" · FLEET" if en else " · ШТАБ"), "server": (" · SERVER" if en else " · СЕРВЕР")}.get(self.source, "")
             cell("BSGW // COLONIZATION" + source_label, 0, 0, gold, 4, True)
             control = ("[+]" if self.collapsed else "[−]")
             cell(control, 0, 4, green, bold=True, align="e", action=self._click_toggle)
@@ -950,21 +1277,30 @@ class OverlayWindow:
             if aboard is not None and cargo_capacity is not None and aboard <= cargo_capacity:
                 cargo_line += (" · free " if en else " · свободно ") + str(cargo_capacity - aboard)
             if trips is not None and site and site["status"] == "active":
-                cargo_line += (" · min. trips " if en else " · мин. рейсов ") + str(trips)
+                cargo_line += (" · min. extra trips " if en else " · доп. рейсов ≥ ") + str(trips)
             cell(cargo_line, 4, 0, green, 5, True)
-            if held is not None and not self.collapsed and site and site["status"] == "active":
-                cell(("Required cargo aboard: " if en else "Для стройки в трюме: ") + str(held) + (" t" if en else " т"), 5, 0, fg, 5)
+            if not self.collapsed and site and site["status"] == "active":
+                missing=sum(v["buy"] for v in cooperative.values())
+                text=("To buy ~ " if en else "Докупить ≈ ")+str(missing)+(" t" if en else " т")
+                if self.source=="server":
+                    text+=(" · live cargo" if en else " · свежие грузы") if shared_ready else (" · shared cargo unavailable" if en else " · общий груз недоступен")
+                cell(text,5,0,fg,5)
+            if self.source=="server":
+                status=("Fresh reports: " if en else "Свежие отчёты: ")+str(fresh_count if fresh_count is not None else "—")
+                if participant_count is not None:
+                    status+="/"+str(participant_count)
+                cell(status,6,0,green if fresh_count else fg,5)
             if subset and not self.collapsed:
-                headings = ("Commodity", "Need t", "Aboard t", "Stock t", "Age") if en else (
-                            "Товар", "Нужно, т", "В трюме", "Запас, т", "Возраст")
-                for col, heading in enumerate(headings):
-                    cell(heading, 6, col, gold, bold=True)
-                index = 7
+                headings = ("Commodity", "Left t", "In transit", "Buy") if en else (
+                            "Товар", "Осталось", "Везут", "Докупить")
+                for col, heading,span in zip((0,1,2,4),headings,(1,1,2,1)):
+                    cell(heading, 7, col, gold, span, bold=True)
+                index = 8
                 for group, entries in subset:
                     if group:
                         system, station, _ = group
                         line = copy_row(index)
-                        plain_part(line, station + " · ", gold)
+                        plain_part(line, ("🔒 " if any(e[2] and e[2].get("locked") for e in entries) else "")+station + " · ", gold)
                         copy_part(line, system, system, True)
                         plain_part(line, "  ·  " + distance_text(entries[0][2], en))
                     else:
@@ -973,15 +1309,33 @@ class OverlayWindow:
                     for key, need, offer in entries:
                         cell(label(key, en), index, 0, wrap=min(210, width // 4))
                         cell(f"{need:,}".replace(",", " "), index, 1, gold, align="e")
-                        owned = None if inventory is None else inventory.get(re.sub(r"[^a-z0-9]", "", key), 0)
-                        cell("—" if owned is None else str(owned), index, 2, green if owned else fg, align="e")
-                        if offer:
-                            cell(f"{offer['volume']:,}".replace(",", " "), index, 3, green, align="e")
-                            cell(offer["source"] + " " + age_text(offer["observed"], en), index, 4)
-                        else:
-                            cell("—", index, 3, align="e")
-                            cell("—", index, 4)
+                        item=cooperative[key]
+                        expanded=self.carrier_detail==key
+                        total,carrier_lines,carrier_page,carrier_pages,carrier_count=hud_carrier_page(item,en,self.carrier_page if expanded else None)
+                        cell(str(total) if total else "—",index,2,green if total else fg,2,align="e")
+                        cell(str(item["buy"]),index,4,gold,bold=True,align="e")
                         index += 1
+                        if offer:
+                            text=("Stock " if en else "Запас ")+f"{offer['volume']:,}".replace(","," ")+(" t" if en else " т")+" · "+offer["source"]+" "+age_text(offer["observed"],en)
+                            cell(text,index,0,fg,5)
+                            index+=1
+                        elif key in supplier_locks:
+                            lock=supplier_locks[key]
+                            cell("🔒 "+lock["station"]+" · "+lock["system"]+(" · no fresh offer" if en else " · нет свежего предложения"),index,0,gold,5,wrap=min(500,width-80))
+                            index+=1
+                        for text in carrier_lines:
+                            cell(text,index,0,green,5,wrap=max(100,min(380,width-80)))
+                            index+=1
+                        if carrier_pages>1:
+                            if expanded:
+                                cell(("Names " if en else "Имена ")+str(carrier_page+1)+"/"+str(carrier_pages)+" [▶]",
+                                     index,0,green,3,action=lambda event,k=key,p=(carrier_page+1)%carrier_pages:self._click_carriers(k,p,event))
+                                cell("[Close]" if en else "[Свернуть]",index,3,green,2,
+                                     action=lambda event,k=key:self._click_carriers(k,None,event))
+                            else:
+                                cell(("[+"+str(carrier_count-2)+" more]" if en else "[ещё +"+str(carrier_count-2)+"]"),
+                                     index,0,green,5,action=lambda event,k=key:self._click_carriers(k,1,event))
+                            index+=1
                 footer = f"Page {page + 1}/{page_count}" if en else f"Стр. {page + 1}/{page_count}"
                 sort_text = ({"near":"Distance ↑","far":"Distance ↓","name":"Name A–Z"} if en else {"near":"Ближе ↑","far":"Дальше ↓","name":"По названию"})[self.supplier_sort]
                 cell("["+sort_text+"]", index, 0, green, 5, True, action=self._click_sort)
@@ -995,7 +1349,7 @@ class OverlayWindow:
             hint = ("Copied" if en else "Скопировано") if copied else ((("HUD active · " if en else "HUD активен · ") if self.interactive else "") + self.hotkey_names[0] + (" mouse · " if en else " мышь · ") + self.hotkey_names[1] + (" collapse" if en else " свернуть"))
             if self.settings_mode and not copied:
                 hint = "Copy system / MarketID" if en else "Копирование в настройки EDMC"
-            cell(hint, index+1 if subset and not self.collapsed else 5, 0, green if copied or self.interactive or self.settings_mode else fg, 5)
+            cell(hint, index+1 if subset and not self.collapsed else 7, 0, green if copied or self.interactive or self.settings_mode else fg, 5)
             w.update_idletasks()
             self.drawn = display
         self.phase = "native_style"
