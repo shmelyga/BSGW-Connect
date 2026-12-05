@@ -10,6 +10,7 @@ from pathlib import Path
 import os
 import tkinter as tk
 import queue
+import json
 import threading
 import time
 import webbrowser
@@ -18,12 +19,21 @@ import myNotebook as nb
 from config import config
 
 from .client import JournalQueue, journal_payload
+from .hud_data import HudData
+from .hud_settings import preferences as hud_preferences, open_settings as open_hud_settings, COLLAPSED as HUD_COLLAPSED, font_preference, VIEW as HUD_VIEW, view_preferences
 from .overlay import OverlayData, OverlayWindow, target_key, fetch_connect_targets, sync_cooperative, fetch_cooperative_cargo, connect_request, find_joinable_sites, change_participation
 from .station_client import StationQueue, StationTracker, from_capi, from_market_file
+from .carrier_client import CarrierQueue,CarrierTracker,market_packet
+from .overlay import connect_request
 from .updater import ManualUpdateChecker, DOWNLOAD_PAGE
 
 
-VERSION = "0.1.1-alpha.17"
+VERSION = "0.1.1-alpha.23"
+_carrier_queue=None
+_carrier_tracker=CarrierTracker()
+_carrier_var=None
+_carrier_due=0
+_CARRIERS="BSGWConnectCarrierSync"
 _CONTROL = None
 _SOURCE = "BSGWConnectOverlaySource"
 _SYNC = "BSGWConnectSharedTarget"
@@ -68,6 +78,7 @@ _MARKET_FILE = "BSGWConnectMarketFile"
 def _market_file():
     return config.get_str(_MARKET_FILE) or str(Path.home() / "Saved Games" / "Frontier Developments" / "Elite Dangerous" / "Market.json")
 _overlay_data = None
+_hud_data = None
 _overlay_window = None
 _overlay_vars = {}
 _OVERLAY = 'BSGWConnectOverlay'
@@ -84,6 +95,14 @@ def _module_paused():
     return bool(config.get_int(_PAUSED))
 
 
+def _persist_hud_setting(key,value):
+    if key=='collapsed':config.set(HUD_COLLAPSED,int(bool(value)))
+    elif key=='view':
+        config.set(HUD_VIEW,json.dumps(value))
+        for name in ('x','y'):config.set(_OVERLAY+name,str(value['geometry'][name]))
+    elif key in ('scale','opacity','sort'):config.set(_OVERLAY+key,str(value))
+
+
 def _configure_overlay():
     if _overlay_data is None:
         return
@@ -94,7 +113,14 @@ def _configure_overlay():
         _overlay_data.configure_server(enabled,active,_overlay_data.effective_pad(_overlay_option('pad')))
     else:
         _overlay_data.configure(enabled,target,_overlay_data.effective_pad(_overlay_option('pad')))
+    if _hud_data is not None:
+        state=_sync_state if _sync_token==(config.get_str(_TOKEN) or "") else None
+        expected=(state['accountId'],state['revision'],state['key']) if state else None
+        _hud_data.configure(enabled,bool(config.get_int(_SYNC)),config.get_str(_TOKEN) or "",_overlay_option('pad'),hud_preferences(config),expected)
     if _overlay_window is not None:
+        _overlay_window.hud=_hud_data
+        _overlay_window.hud_persist=_persist_hud_setting
+        _overlay_window.hud_settings=lambda section='supply':_open_control(_overlay_window.parent,section)
         values = []
         for key in ('opacity', 'scale', 'x', 'y'):
             try:
@@ -102,8 +128,10 @@ def _configure_overlay():
             except ValueError:
                 values.append(int(_OVERLAY_FIELDS[key]))
         _overlay_window.configure(_english(), *values)
+        _overlay_window.configure_font(font_preference(config))
         _overlay_window.configure_hotkeys(*(_overlay_option(k) for k in ("interact", "collapse", "prev", "next")))
         _overlay_window.configure_sort(_overlay_option("sort"), _save_overlay_sort)
+        _overlay_window.update_view(persist=False,**view_preferences(config))
         _overlay_window.source = "server" if config.get_int(_SYNC) else config.get_str(_SOURCE) or "manual"
 
 
@@ -152,6 +180,15 @@ def _sync_tick():
     global _sync_state,_sync_token,_sync_busy,_sync_command,_sync_sent,_sync_due,_sync_generation,_sync_status,_sync_timer
     token=config.get_str(_TOKEN) or ""
     _presence_tick(token)
+    global _carrier_due
+    if _carrier_queue is not None and _carrier_queue.enabled and not _module_paused() and time.time()>=_carrier_due:
+        _carrier_due=time.time()+30
+        def carrier_context():
+            try:
+                _carrier_tracker.set_context(connect_request(token,'carriers'))
+            except Exception:pass
+            return None
+        _carrier_queue.submit(carrier_context)
     enabled=bool(config.get_int(_SYNC)) and not _module_paused() and bool(token)
     if _sync_token!=token or not enabled:
         if _sync_state is not None or _sync_token!=token or _sync_command is not None:
@@ -223,6 +260,7 @@ def plugin_app(parent):
     global _overlay_window,_sync_parent,_sync_timer
     if _overlay_data is not None:
         _overlay_window = OverlayWindow(parent.winfo_toplevel(), _overlay_data)
+        _overlay_window.collapsed=bool(config.get_int(HUD_COLLAPSED))
         _configure_overlay()
         _overlay_window.start()
         _sync_parent=parent.winfo_toplevel()
@@ -235,32 +273,36 @@ def plugin_app(parent):
     return frame
 
 
-def _open_control(parent):
+def _open_control(parent,section="supply"):
     from tkinter import ttk
     global _CONTROL
     if _CONTROL is not None and _CONTROL.winfo_exists():
         _CONTROL.deiconify()
         _CONTROL.lift()
-        return
-    window = tk.Toplevel(parent)
-    _CONTROL = window
-    window.title("BSGW Connect · " + VERSION)
-    window.transient(parent)
-    frame = ttk.Frame(window, padding=10)
-    frame.pack(fill="both", expand=True)
+        _CONTROL._bsgw_select(section)
+        return _CONTROL
+    from .hud_control import shell,Panels
+    control=shell(parent,_overlay_window,config,VERSION)
+    window=control.window;_CONTROL=window;ttk=control.widgets
+    frame=ttk.Frame(control.supply)
+    frame.grid(row=0,column=0,sticky='ew')
+    control.supply.columnconfigure(0,weight=1)
+    panels=Panels(control,_overlay_window,_hud_data,config,_configure_overlay,lambda:not _module_paused())
+    window._bsgw_panels=panels
+    control.select(section)
     frame.columnconfigure(0, weight=1)
     if _overlay_window:
         _overlay_window.register_settings(window)
-    enabled = tk.BooleanVar(value=bool(config.get_int(_OVERLAY)))
-    shared = tk.BooleanVar(value=bool(config.get_int(_SYNC)))
-    share_cargo = tk.BooleanVar(value=bool(config.get_int(_SHARE)))
-    presence = tk.BooleanVar(value=bool(config.get_int(_PRESENCE)))
-    advanced = tk.BooleanVar(value=False)
-    system = tk.StringVar(value=_overlay_option("system"))
-    market = tk.StringVar(value=_overlay_option("market"))
-    selection = tk.StringVar()
-    message = tk.StringVar()
-    active = tk.StringVar(value="—")
+    enabled = tk.BooleanVar(window,value=bool(config.get_int(_OVERLAY)))
+    shared = tk.BooleanVar(window,value=bool(config.get_int(_SYNC)))
+    share_cargo = tk.BooleanVar(window,value=bool(config.get_int(_SHARE)))
+    presence = tk.BooleanVar(window,value=bool(config.get_int(_PRESENCE)))
+    advanced = tk.BooleanVar(window,value=False)
+    system = tk.StringVar(window,value=_overlay_option("system"))
+    market = tk.StringVar(window,value=_overlay_option("market"))
+    selection = tk.StringVar(window)
+    message = tk.StringVar(window)
+    active = tk.StringVar(window,value="—")
     results = queue.Queue()
     choices = []
     list_token = None
@@ -269,9 +311,9 @@ def _open_control(parent):
     last_refresh = 0
     participation_busy = False
     join_rows = []
-    join_system = tk.StringVar()
-    join_selection = tk.StringVar()
-    join_open = tk.BooleanVar(value=False)
+    join_system = tk.StringVar(window)
+    join_selection = tk.StringVar(window)
+    join_open = tk.BooleanVar(window,value=False)
 
     def later(name, delay, callback):
         timers[name] = window.after(delay, callback)
@@ -508,10 +550,12 @@ def _open_control(parent):
     ttk.Checkbutton(frame,text=_label("Показывать статус связи участникам и эскадре","Share connection status with participants and squadron"),
                     variable=presence,command=presence_changed).grid(row=8,column=0,sticky="w")
     consent.configure(state="normal" if shared.get() else "disabled")
-    ttk.Button(frame,text=_label("Открыть снабжение на сайте","Open supply website"),command=lambda:webbrowser.open("https://bsgw-75.ru/#my-colonization")).grid(row=9,column=0,sticky="w",pady=(5,0))
+    hud_actions=ttk.Frame(frame);hud_actions.grid(row=9,column=0,sticky="w",pady=(5,0))
+    ttk.Button(hud_actions,text=_label("Открыть снабжение на сайте","Open supply website"),command=lambda:webbrowser.open("https://bsgw-75.ru/#my-colonization")).pack(side="left")
+    ttk.Button(hud_actions,text="Настройки HUD",command=lambda:control.select("hud")).pack(side="left",padx=6)
     ttk.Label(frame,textvariable=message,wraplength=420).grid(row=10,column=0,sticky="w",pady=4)
-    status=ttk.Label(frame,wraplength=420)
-    status.grid(row=11,column=0,sticky="w")
+    status=ttk.Label(control.diagnostics,wraplength=390)
+    status.grid(row=0,column=0,sticky="w")
     membership=ttk.Frame(frame)
     membership.grid(row=15,column=0,sticky="ew")
     membership.columnconfigure(0,weight=1)
@@ -565,9 +609,12 @@ def _open_control(parent):
                          ("\n"+(_presence_status or _label("Ожидаем подтверждение связи","Waiting for heartbeat")) if presence.get() else ""))
         if token and not _module_paused() and time.monotonic()-last_refresh>=60:
             refresh()
+        panels.refresh()
+        status.configure(text=_status_text()+"\n"+_sync_status)
         later("status",1000,update_status)
     refresh()
     update_status()
+    return window
 
 
 def _english():
@@ -579,15 +626,18 @@ def _label(ru, en):
 
 
 def plugin_start3(plugin_dir):
-    global _queue, _overlay_data, _station_queue, _updater
+    global _queue, _overlay_data, _station_queue, _updater,_carrier_queue,_hud_data
     _updater = ManualUpdateChecker(VERSION)
     _overlay_data = OverlayData()
+    _hud_data = HudData(_overlay_data)
     _configure_overlay()
     # Avoid undocumented EDMC config.app_dir_path. Windows LocalAppData is
     # stable across EDMC updates and separate from the replaceable plugin folder.
     local_appdata = os.environ.get("LOCALAPPDATA", "")
     folder = (Path(local_appdata) / "EDMarketConnector" / "BSGWConnect"
               if local_appdata else Path(plugin_dir))
+    _carrier_queue=CarrierQueue(folder / "pending-carriers.json")
+    _carrier_queue.configure(bool(config.get_int(_CARRIERS)),config.get_str(_TOKEN) or "",paused=_module_paused())
     _station_queue = StationQueue(folder / "pending-stations.json")
     _station_queue.configure(bool(config.get_int(_STATIONS)), config.get_str(_TOKEN) or "", paused=_module_paused())
     _queue = JournalQueue(folder / "pending-journal.json")
@@ -612,6 +662,10 @@ def plugin_stop():
         except tk.TclError:
             pass
         _CONTROL = None
+    if _hud_data is not None:_hud_data.stop()
+    if _carrier_queue is not None:
+        _carrier_queue.stop()
+        _carrier_tracker.reset()
     if _station_queue is not None:
         _station_queue.stop()
         _station_queue = None
@@ -629,7 +683,7 @@ def plugin_stop():
 
 
 def plugin_prefs(parent, cmdr, is_beta):
-    global _enabled_var, _english_var, _token_var, _status_label, _station_var, _market_file_var, _module_var
+    global _enabled_var, _english_var, _token_var, _status_label, _station_var, _market_file_var, _module_var,_carrier_var
     frame = nb.Frame(parent)
     if _overlay_window is not None:
         _overlay_window.register_settings(frame)
@@ -637,6 +691,7 @@ def plugin_prefs(parent, cmdr, is_beta):
     _english_var = tk.IntVar(value=int(_english()))
     _token_var = tk.StringVar(value=config.get_str(_TOKEN) or "")
     _module_var = tk.IntVar(value=int(not _module_paused()))
+    _carrier_var=tk.IntVar(value=int(bool(config.get_int(_CARRIERS))))
 
     nb.Label(frame, text="BSGW Connect · " + _label("Версия ", "Version ") + VERSION).grid(row=1, column=0, sticky="w", padx=8, pady=(6, 3))
     frame.columnconfigure(0, weight=1)
@@ -681,6 +736,8 @@ def plugin_prefs(parent, cmdr, is_beta):
     back(general, _label("Подключение", "Connection"))
     back(colony, _label("Колонизация", "Colonisation"))
     back(hud, _label("Отображение HUD", "HUD display"), "colony")
+    nb.Checkbutton(pages['data'],text=_label('Синхронизация ФК и экспериментального товарного банка','Carrier and experimental bank sync'),variable=_carrier_var).grid(row=60,column=0,columnspan=2,sticky='w',padx=8)
+    nb.Label(pages['data'],text=_label('Только данные ФК и изменения товаров; без токенов Frontier и полных журналов.','Carrier data and commodity changes only; no Frontier tokens or complete journals.'),wraplength=460).grid(row=61,column=0,columnspan=2,sticky='w',padx=8)
     back(keys, _label("Управление HUD", "HUD controls"), "colony")
     nb.Checkbutton(colony, text=_label("Модуль включён", "Module enabled"), variable=_module_var).grid(row=1, column=0, columnspan=2, sticky="w", padx=8)
     nb.Label(colony, text=_label("Пауза сохраняет очередь и согласия на передачу.", "Pausing preserves queues and upload consents."), wraplength=420).grid(row=2, column=0, columnspan=2, sticky="w", padx=8)
@@ -808,10 +865,10 @@ def _update_panel(parent, row):
     refresh()
 
 
-def _refresh_status():
+def _status_text():
     """Called only by Tk's UI thread, never by the sender thread."""
-    if _status_label is None or _queue is None:
-        return
+    if _queue is None:
+        return "BSGW Connect " + VERSION
     data = _queue.snapshot()
     names = {
         "disabled": ("Передача выключена", "Upload disabled"),
@@ -903,21 +960,36 @@ def _refresh_status():
                 text += " · " + hud.game.last_game_probe
         if hud and hud.last_error:
             text += "\n" + hud.last_error
-    _status_label.configure(text=text)
+        if hud and hud.last_warning:
+            text += "\n" + hud.last_warning
+    return "BSGW Connect "+VERSION+"\n"+text+(_label("\nСкладская очередь ФК: ","\nCarrier queue: ")+str(_carrier_queue.snapshot()["queued"]) if _carrier_queue else "")
+
+
+def _refresh_status():
+    if _status_label is not None and _queue is not None:_status_label.configure(text=_status_text())
 
 
 def prefs_changed(cmdr, is_beta):
     if _enabled_var is None or _english_var is None or _token_var is None:
         return
+    carrier_was_paused=_module_paused()
+    carrier_was_enabled=bool(config.get_int(_CARRIERS))
     if _module_var is not None:
         config.set(_PAUSED, int(not bool(_module_var.get())))
     config.set(_ENABLED, int(bool(_enabled_var.get())))
     config.set(_ENGLISH, int(bool(_english_var.get())))
     new_token=_token_var.get().strip()
-    if new_token!=(config.get_str(_TOKEN) or ""):
+    carrier_token_changed=new_token!=(config.get_str(_TOKEN) or "")
+    if carrier_token_changed:
         config.set(_PRESENCE,0)
         config.set(_SHARE,0)
+        config.set(_CARRIERS,0)
+        _carrier_tracker.reset()
     config.set(_TOKEN,new_token)
+    if _carrier_var is not None and new_token and not carrier_token_changed:
+        config.set(_CARRIERS,int(bool(_carrier_var.get())))
+    if carrier_was_paused!=_module_paused() or carrier_was_enabled!=bool(config.get_int(_CARRIERS)):_carrier_tracker.reset()
+    if _carrier_queue is not None:_carrier_queue.configure(bool(config.get_int(_CARRIERS)),new_token,paused=_module_paused())
     if _station_var is not None and _station_queue is not None:
         config.set(_STATIONS, int(bool(_station_var.get())))
         config.set(_MARKET_FILE, _market_file_var.get().strip())
@@ -941,6 +1013,7 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
     if _module_paused():
         return None
     if _overlay_data is not None and not is_beta:
+        _overlay_data.observe_docking(entry,system,station)
         _overlay_data.observe_cargo(cmdr, entry, state)
         if _overlay_option('pad') == 'auto':
             _overlay_data.update_auto_pad()
@@ -962,8 +1035,14 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
             context, market_event, path = _station_tracker.context, dict(entry), _market_file()
             _station_queue.submit(lambda: from_market_file(context, market_event, path))
     overlay_enabled = _overlay_data is not None and _overlay_data.enabled and os.name == "nt"
-    if (_queue is None or not _queue.enabled) and not overlay_enabled:
+    if (_queue is None or not _queue.enabled) and not overlay_enabled and (_carrier_queue is None or not _carrier_queue.enabled):
         return None
+    if _carrier_queue is not None and _carrier_queue.enabled:
+        for item in _carrier_tracker.observe(cmdr,entry,state,system,_live_seen and not is_beta):
+            if isinstance(item,tuple):
+                _,dock,at=item
+                _carrier_queue.submit(lambda dock=dock,at=at,cmdr=cmdr:market_packet(cmdr,dock,at,_market_file()))
+            else:_carrier_queue.submit(item)
     payload = journal_payload(cmdr, is_beta, system, station, entry, state)
     if overlay_enabled and payload is not None:
         _overlay_data.observe(payload)
@@ -989,4 +1068,19 @@ def cmdr_data(data, is_beta):
             _station_queue.submit(payload)
     except Exception:
         pass
+    return None
+
+
+def capi_fleetcarrier(data):
+    """EDMC's existing callback owns Frontier authentication; nothing is forwarded raw."""
+    if _module_paused() or _carrier_queue is None or not _carrier_queue.enabled:return None
+    try:
+        from companion import SERVER_LIVE
+        if getattr(data,'source_host',None)!=SERVER_LIVE:return None
+        received=int(time.time()*1000)
+        def normalize():
+            for payload in _carrier_tracker.capi(data,True,received):_carrier_queue.submit(payload)
+            return None
+        _carrier_queue.submit(normalize)
+    except Exception:pass
     return None

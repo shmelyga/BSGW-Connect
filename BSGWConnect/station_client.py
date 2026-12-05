@@ -202,9 +202,9 @@ class StationTracker:
 
 class StationQueue:
     """Disk writes and network on workers, separate token-bound station queue."""
-    def __init__(self,path,send=None):
+    def __init__(self,path,send=None,events=EVENTS,snapshots=("StationMarket",)):
         self.journal=JournalQueue(path,send=send or (lambda p,t:_default_send(p,t,endpoint=ENDPOINT)),
-                                  events=EVENTS,snapshots=("StationMarket",),bind_token=True)
+                                  events=events,snapshots=snapshots,bind_token=True)
         self.incoming=queue.Queue(maxsize=64)
         self.stopping=threading.Event()
         self.thread=threading.Thread(target=self._stage,name="BSGW station staging",daemon=True)

@@ -406,7 +406,7 @@ def change_participation(token, action, key, request=None):
 def connect_request(token, route, payload=None):
     """Fixed HTTPS endpoints; never redirect or put a personal key in a URL."""
     import requests
-    if route not in ("target", "cargo", "presence", "participation") or not isinstance(token,str) or not token or len(token)>160:
+    if route not in ("target", "cargo", "presence", "participation", "carriers", "hud") or not isinstance(token,str) or not token or len(token)>160:
         raise ValueError("invalid_connect_request")
     kwargs = dict(headers={"Authorization":"Bearer "+token},timeout=(5,15),verify=True,
                   allow_redirects=False,stream=True)
@@ -581,6 +581,22 @@ class OverlayData:
         self.server_mode = False
         self.cooperative_report = None
         self.supplier_locks = {}
+        self.docked_station=None
+
+    def observe_docking(self,entry,system=None,station=None):
+        if not isinstance(entry,Mapping):return
+        event=entry.get('event')
+        with self.lock:
+            if event in ('Undocked','FSDJump','SupercruiseEntry','Shutdown','ShutDown','LoadGame','Fileheader','JoinACrew'):
+                self.docked_station=None
+            if event in ('Docked','Location','CarrierJump'):
+                docked=event=='Docked' or entry.get('Docked') is True
+                name=entry.get('StationName') or station;star=entry.get('StarSystem') or system
+                key=target_key(star,entry.get('MarketID'))
+                self.docked_station={'system':key[0],'marketId':key[1],'station':str(name)} if docked and key and name else None
+
+    def station_snapshot(self):
+        with self.lock:return dict(self.docked_station) if self.docked_station else None
 
     def observe_cargo(self, cmdr, entry, state):
         with self.lock:
@@ -957,6 +973,7 @@ class OverlayWindow:
         self.status = "waiting_game"
         self.last_game_status = ""
         self.last_error = ""
+        self.last_warning = ""
         self.phase = "init"
         self.ticks = 0
         self.pages = ManualPages()
@@ -975,10 +992,20 @@ class OverlayWindow:
         self.settings_mode = False
         self.settings_mouse_held = False
         self.copy_widgets = []
+        self.hud = self.hud_view = None
+        self.hud_settings = self.hud_persist = None
+        self.font_preference='lt-gram'
+        self.view_settings={'columns':'auto','alternatives':False,'onlyBuy':False,'dockHighlight':True,'dockRaise':False,'dockExpand':False}
+        self.geometry_preferences={'x':24,'y':72,'width':410,'height':650}
+        self.actual_geometry=None;self.geometry_drag=None;self.game_bounds=None
+        self.effective_columns=1;self.layout_note='';self.scroll_held=False;self._geometry_draw_at=0
         self.source = "manual"
         self.carrier_detail = None
         self.carrier_page = 0
         self.carrier_context = None
+        # EDMC owns the root. Closing preferences must not own/destroy the HUD;
+        # shutting down the actual app must cancel its callbacks before Tcl dies.
+        if hasattr(parent,'tk'):parent.bind('<Destroy>',self._parent_destroyed,add='+')
         if os.name == "nt":
             try:
                 self.game = WindowsGame()
@@ -996,10 +1023,50 @@ class OverlayWindow:
         self.last_error = self.phase + ": " + type(exc).__name__
         if isinstance(code, int):
             self.last_error += " (" + str(code) + ")"
+        if type(exc).__name__=='TclError':
+            self.last_error+=' ['+self.tcl_reason(exc)+']'
+            try:
+                known={'TCL','TK','LOOKUP','COMMAND','WINDOW','FONT','IMAGE','OPTION','VALUE','MEMORY','PIXMAP','PHOTO','PNG','FORMAT','BAD','ALLOC','SYSTEM','POSIX','EINVAL','ENOENT'}
+                tokens=self.parent.tk.splitlist(self.parent.tk.call('set','errorCode'))
+                safe=[token for token in tokens[:4] if token in known]
+                if safe:self.last_error+=' '+'.'.join(safe)
+            except Exception:pass
+            trace=exc.__traceback__
+            while trace:
+                filename=trace.tb_frame.f_code.co_filename.replace('\\','/').rsplit('/',1)[-1]
+                if filename in ('overlay.py','hud_view.py','hud_settings.py'):location=filename+':'+str(trace.tb_lineno)
+                trace=trace.tb_next
+            if 'location' in locals():self.last_error+=' @'+location
+
+    @staticmethod
+    def tcl_reason(exc):
+        # Classify known Tcl messages; never expose raw Tcl text (which may
+        # contain user names, paths, server responses, a key or a URL).
+        text=str(exc).lower()
+        for fragment,reason in [('application has been destroyed','tk_application_destroyed'),('invalid command name','tk_widget_destroyed'),('named font','tk_named_font_missing'),('image type','tk_image_format_unavailable'),('couldn\'t recognize data','tk_image_decode_failed'),('could not recognize','tk_image_decode_failed'),('not enough free memory','tk_image_memory'),('unknown option','tk_unknown_option'),('bad attribute','tk_window_attribute'),('bad window path','tk_window_missing'),('bad screen distance','tk_geometry_invalid'),('unknown color name','tk_color_invalid'),('expected floating-point number','tk_number_invalid'),('can\'t invoke','tk_widget_invalid')]:
+            if fragment in text:return reason
+        if 'image' in text and 'doesn\'t exist' in text:return 'tk_image_missing'
+        return 'tk_error_unclassified'
+
+    def note_warning(self,reason,resource=''):
+        allowed=('font_load_unavailable','font_original_unavailable','font_original_failed','image_file_missing','tk_image_format_unavailable','tk_image_decode_failed','tk_image_memory','tk_error_unclassified','tk_image_missing','tk_widget_destroyed')
+        if reason not in allowed:reason='tk_error_unclassified'
+        resources=('emblem-44.png','hud-lock.png','hud-unlock.png','hud-settings.png','construction-generic.png')
+        stations=('coriolis','orbis','ocellus','outpost','carrier','megaship','asteroid','orbital-installation','ground-installation','dodec','surface','settlement')
+        if resource not in resources+tuple('station-'+s+'.png' for s in stations):resource=''
+        self.last_warning=reason+(' ['+resource+']' if resource else '')
+
+    def _parent_destroyed(self,event):
+        if event.widget is self.parent:self.stop()
+
+    def _window_destroyed(self,event,window):
+        if event.widget is window and self.window is window:
+            self.window=self.hud_view=self.drawn=None;self.geometry_drag=None
 
     def toggle_collapsed(self):
         self.collapsed = not self.collapsed
         self.drawn = None
+        if self.hud_persist:self.hud_persist('collapsed',self.collapsed)
 
     def _click_toggle(self, event=None):
         if self.interactive:
@@ -1039,7 +1106,7 @@ class OverlayWindow:
         return "break"
 
     def configure_sort(self, value, callback=None):
-        value = value if value in ("near", "far", "name") else "near"
+        value = value if value in ("near", "far", "name", "goods") else "near"
         if value != self.supplier_sort:
             self.supplier_sort = value
             self.pages.index = 0
@@ -1086,7 +1153,93 @@ class OverlayWindow:
         self.opacity = min(95, max(40, opacity)) / 100
         self.scale = min(130, max(70, scale))
         self.offset = (min(1500, max(0, x)), min(1000, max(0, y)))
+        self.geometry_preferences.update(x=self.offset[0],y=self.offset[1])
         self.drawn = None
+
+    def configure_font(self,value):
+        value=value if value in ('lt-gram','segoe-ui') else 'lt-gram'
+        if value!=self.font_preference:self.font_preference=value;self.drawn=None
+
+    def update_view(self,persist=True,**values):
+        for key in ('alternatives','onlyBuy','dockHighlight','dockRaise','dockExpand'):
+            if type(values.get(key)) is bool:self.view_settings[key]=values[key]
+        if str(values.get('columns')) in ('auto','1','2','3'):self.view_settings['columns']=str(values['columns'])
+        if values.get('sort') in ('near','goods','tons','arrival','name'):
+            self.supplier_sort=values['sort']
+            if persist and self.sort_callback:self.sort_callback(self.supplier_sort)
+        elif self.supplier_sort not in ('near','goods','tons','arrival','name'):self.supplier_sort='near'
+        geometry=values.get('geometry')
+        if isinstance(geometry,dict):
+            for key in ('x','y','width','height'):
+                value=geometry.get(key)
+                if type(value) is int and 0<=value<=16384 and (key in ('x','y') or value>=160):self.geometry_preferences[key]=value
+        self.drawn=None
+        if persist and self.hud_persist:self.hud_persist('view',{**self.view_settings,'geometry':dict(self.geometry_preferences)})
+
+    def geometry_hit(self,event):
+        """Device-pixel hit areas, independent of text scale; controls win."""
+        if not self.interactive or self.settings_mode or not self.actual_geometry or not self.game_bounds:return ''
+        widget=getattr(event,'widget',None)
+        if widget is not None:
+            if self.hud_view and widget is self.hud_view.scroll:return ''
+            if widget.winfo_class() in ('Button','Checkbutton','Menubutton','Scrollbar','Scale','Entry','TButton','TCheckbutton','TMenubutton','TCombobox','TScrollbar'):return ''
+        g=self.actual_geometry;bounds=self.game_bounds
+        x=event.x_root-(bounds[0]+g['x']);y=event.y_root-(bounds[1]+g['y'])
+        if not 0<=x<g['width'] or not 0<=y<g['height']:return ''
+        vertical='n' if y<32 else 's' if y>=g['height']-32 else ''
+        horizontal='w' if x<32 else 'e' if x>=g['width']-32 else ''
+        if vertical and horizontal:mode=vertical+horizontal
+        else:mode=('n' if y<10 else 's' if y>=g['height']-10 else '')+('w' if x<10 else 'e' if x>=g['width']-10 else '')
+        if self.collapsed:mode='e' if 'e' in mode else 'w' if 'w' in mode else ''
+        return mode
+
+    def geometry_cursor(self,event=None):
+        if not self.window:return
+        mode=self.geometry_drag[0] if self.geometry_drag and self.interactive else self.geometry_hit(event) if event is not None else ''
+        names={'nw':'top_left_corner','ne':'top_right_corner','sw':'bottom_left_corner','se':'bottom_right_corner','n':'sb_v_double_arrow','s':'sb_v_double_arrow','e':'sb_h_double_arrow','w':'sb_h_double_arrow','move':'fleur'}
+        cursor=names.get(mode,'')
+        if self.window.cget('cursor')!=cursor:
+            import tkinter as tk
+            try:self.window.configure(cursor=cursor)
+            except tk.TclError:self.window.configure(cursor='')
+
+    def begin_geometry(self,event,mode=None):
+        if not self.interactive or self.settings_mode or not self.actual_geometry or self.geometry_drag or not self.game_bounds:return
+        g=self.actual_geometry;bounds=self.game_bounds
+        x=event.x_root-(bounds[0]+g['x']);y=event.y_root-(bounds[1]+g['y'])
+        if not 0<=x<g['width'] or not 0<=y<g['height']:return
+        if mode is None or mode=='move':mode=self.geometry_hit(event) or mode
+        if self.collapsed and mode and mode!='move':mode='e' if 'e' in mode else 'w' if 'w' in mode else ''
+        if not mode:return
+        self.geometry_drag=(mode,event.x_root,event.y_root,dict(g));self.geometry_cursor(event);return 'break'
+
+    def motion_geometry(self,event):
+        if not self.geometry_drag or not self.interactive:return
+        mode,x,y,start=self.geometry_drag;dx=int(event.x_root-x);dy=int(event.y_root-y);g=dict(start)
+        if mode=='move':g['x']+=dx;g['y']+=dy
+        else:
+            if 'e' in mode:g['width']+=dx
+            if 's' in mode:g['height']+=dy
+            if 'w' in mode:g['width']-=dx;g['x']+=dx
+            if 'n' in mode:g['height']-=dy;g['y']+=dy
+        minw=max(280,round(280*self.scale/100));minh=max(200,getattr(self.hud_view,'minimum_height',200))
+        if g['width']<minw:
+            if 'w' in mode:g['x']=start['x']+start['width']-minw
+            g['width']=minw
+        if g['height']<minh:
+            if 'n' in mode:g['y']=start['y']+start['height']-minh
+            g['height']=minh
+        g['x']=max(0,g['x']);g['y']=max(0,g['y'])
+        if self.collapsed:g['height']=self.geometry_preferences['height']
+        self.geometry_preferences=g;self.drawn=None
+        if time.monotonic()-self._geometry_draw_at>=1/30:
+            self._geometry_draw_at=time.monotonic();self.render()
+        return 'break'
+
+    def end_geometry(self,event=None):
+        if self.geometry_drag:
+            self.geometry_drag=None;self.update_view(geometry=dict(self.geometry_preferences))
+            return 'break'
 
     def start(self):
         if self.game and self.timer is None and not self.closed:
@@ -1100,11 +1253,14 @@ class OverlayWindow:
         self.closed = True
         self.data.set_visible(False)
         if self.timer is not None:
-            self.parent.after_cancel(self.timer)
+            try:self.parent.after_cancel(self.timer)
+            except Exception:pass
             self.timer = None
         if self.window:
-            self.window.destroy()
+            try:self.window.destroy()
+            except Exception:pass
             self.window = None
+        self.hud_view=self.drawn=None
 
     def tick(self):
         self.timer = None
@@ -1125,7 +1281,78 @@ class OverlayWindow:
         finally:
             self.start()
 
+    def _render_v2(self):
+        import tkinter as tk
+        from .hud_view import HudView,px
+        self.phase='foreground';game=self.game.foreground() if self.data.enabled else None
+        self.phase='tk_lifecycle'
+        if not self.parent.winfo_exists():self.stop();return
+        self.settings_windows=[w for w in self.settings_windows if w.winfo_exists()]
+        self.phase='foreground';settings=self.game.settings_bounds(self.settings_windows) if self.data.enabled and not game and self.settings_windows else None
+        self.settings_mode=bool(settings);bounds=game or settings;self.data.set_visible(bool(bounds));self.game_bounds=bounds
+        if not bounds:
+            self.end_geometry();self.interactive=False
+            if self.hud_view:self.hud_view.release_menus()
+            self.interaction_held=self.collapse_held=self.scroll_held=False
+            self.hide();self.status='disabled' if not self.data.enabled else self.game.reason;return
+        self.phase='hud_data';self.hud.poll();model=self.hud.snapshot();x,y,game_width,game_height=bounds
+        interaction,collapse,previous,following=(False,)*4 if self.settings_mode else self.game.controls(self.bindings)
+        if interaction and not self.interaction_held:self.interactive=not self.interactive;self.drawn=None
+        self.interaction_held=interaction
+        if not self.interactive:
+            self.end_geometry();self.geometry_cursor()
+            if self.hud_view:self.hud_view.release_menus()
+        if collapse and not self.collapse_held:self.toggle_collapsed()
+        self.collapse_held=collapse
+        pref=self.geometry_preferences
+        width=min(max(180,game_width-8),max(px(280*self.scale/100),pref['width']))
+        height=min(max(120,game_height-8),max(200,pref['height']))
+        self.phase='tk_lifecycle'
+        if self.window is not None and not self.window.winfo_exists():self.window=self.hud_view=self.drawn=None
+        if self.window is None:
+            self.phase='tk_create';self.window=tk.Toplevel(self.parent);self.window.withdraw();self.window.overrideredirect(True);self.hud_view=None
+            window=self.window;window.bind('<Destroy>',lambda event:self._window_destroyed(event,window),add='+')
+            window.bind('<ButtonPress-1>',self.begin_geometry,add='+');window.bind('<B1-Motion>',self.motion_geometry,add='+');window.bind('<ButtonRelease-1>',self.end_geometry,add='+');window.bind('<Motion>',self.geometry_cursor,add='+')
+        w=self.window;self.phase='tk_attributes';w.attributes('-alpha',self.opacity);w.attributes('-topmost',True);w.configure(bg='#101e29',padx=0,pady=0)
+        if self.hud_view is not None and not self.hud_view.body.winfo_exists():self.hud_view=self.drawn=None
+        if self.hud_view is None:
+            for child in w.winfo_children():child.destroy()
+            self.hud_view=HudView(w,self,{'copy':self._copy_system,'collapse':self.toggle_collapsed,'interact':self._hud_interact,'settings':lambda:self.hud_settings() if self.hud_settings else None,'lock':self._hud_lock})
+        if not self.collapsed and (previous or following) and not self.scroll_held:self.hud_view.body.yview_scroll(-1 if previous else 1,'pages')
+        self.scroll_held=previous or following
+        display=(model,self.collapsed,self.interactive,self.settings_mode,self.scale,self.opacity,width,height,self.font_preference,dict(self.view_settings),self.supplier_sort,int(time.time()//60))
+        if self.drawn!=display:
+            self.phase='canvas_draw';natural=self.hud_view.render(model,self.scale,width,collapsed=self.collapsed,height=height)
+            height=min(max(120,game_height-8),natural if self.collapsed else max(height,self.hud_view.minimum_height))
+            self.phase='tk_layout';w.geometry(str(px(width))+'x'+str(px(height)));self.drawn=display
+        elif self.collapsed:height=min(max(120,game_height-8),self.hud_view.minimum_height)
+        left=min(pref['x'],max(0,game_width-width));top=min(pref['y'],max(0,game_height-height))
+        self.actual_geometry={'x':px(left),'y':px(top),'width':px(width),'height':px(height)}
+        self.phase='tk_layout';w.update_idletasks();self.phase='native_style';hwnd=self.game.apply(w,self.interactive or self.settings_mode)
+        if w.state()=='withdrawn':
+            self.phase='tk_show';w.deiconify();self.phase='native_style';hwnd=self.game.apply(w,self.interactive or self.settings_mode)
+        self.phase='native_position';self.game.position(hwnd,px(x+left),px(y+top))
+        self.status='visible' if model else 'waiting_target';self.last_game_status=self.status
+        if not self.last_error.startswith('clipboard:'):self.last_error=''
+        self.phase='visible'
+    def _hud_page(self,delta):
+        self.pages.index=min(max(0,self.pages.index+delta),max(0,self.page_count-1));self.drawn=None
+    def _hud_interact(self):
+        self.interactive=not self.interactive;self.drawn=None
+    def _hud_lock(self,row,current):
+        model=self.hud.snapshot()
+        if not model:return
+        if not self.hud.server:
+            self.hud.error='Для замочков требуется синхронизация цели Connect';self.drawn=None;return
+        packet=model['packet']
+        if packet.get('legacyApi'):
+            self.hud.error='Для изменения замочка требуется API HUD V2';self.drawn=None;return
+        try:self.hud.action({'action':'supplier','targetRevision':packet['revision'],'revision':packet['suppliers']['revision'],'operation':'clear' if row.get('locked') else 'set','commodity':row['id'],'system':'' if row.get('locked') else current['system'],'station':'' if row.get('locked') else current['station']})
+        except ValueError as exc:self.hud.error=str(exc)
+        self.drawn=None
+
     def render(self):
+        if self.hud is not None:return self._render_v2()
         self.phase = "foreground"
         game = self.game.foreground() if self.data.enabled else None
         self.settings_windows = [w for w in self.settings_windows if w.winfo_exists()]

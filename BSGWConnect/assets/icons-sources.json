@@ -1,0 +1,18 @@
+{
+  "source": "docs/design/hud-v2-approved-20261205/icons/assets",
+  "assets": {
+    "station-ocellus.png": "5491a28b4e71988db25f6ff069a7f00480db00783c748e196c55513d9e8b7db7",
+    "station-outpost.png": "1c606d8c76d53d502d5fc37e2c1763c29abef5cbe2c46ee5469707accafb81a8",
+    "station-carrier.png": "744eaf22feed2817ff1909862699d557f9ff696affc5b55349c11f2b87e52871",
+    "construction-generic.png": "75440b2d8857c8412c67a44bae4337a89b2876a38794f6ba0bdd8965876d52cb",
+    "station-settlement.png": "411b0b5cbdb4ef9362cb972f35ddd8da303c4ed737c304dd314d4a7cf3cc6218",
+    "station-ground-installation.png": "5a2ac80f3e00a973a2ecbe487a48162e607006967d813ca71bb082eb24afde59",
+    "station-megaship.png": "0d28cb84534196c539b8b903978deae08d8a167933eba61a42f6078e5eb33a0a",
+    "station-dodec.png": "67ddc1299af5b90e29df011da7f95009b96f37a77c097f825208577fb5721823",
+    "station-coriolis.png": "c92a0f473b9e09608d3014c3ae21b8f999d4e0ff2d9bb1046a19eb3123899bec",
+    "station-orbis.png": "c47b88b9909d9f56f31d212d820f4c3c07f4f4696f6b7a4e294b210c207b6a5f",
+    "station-asteroid.png": "722bd5a728d62081d72760be7a6dd2e08939cff24317659c84cecdbbec0bb89a",
+    "station-orbital-installation.png": "f166ebf98f582b187acef91c5f9772e12e2615a866d628a828cc715c3e8f62ca",
+    "station-surface.png": "ede6f94786280730f99f7a66bd6808d67de50af77106cc4c5573c52f85bc6c73"
+  }
+}
