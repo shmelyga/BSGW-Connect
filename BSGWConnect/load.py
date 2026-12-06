@@ -19,16 +19,17 @@ import myNotebook as nb
 from config import config
 
 from .client import JournalQueue, journal_payload
-from .hud_data import HudData
+from .hud_data import HudData, display_site_name
 from .hud_settings import preferences as hud_preferences, open_settings as open_hud_settings, COLLAPSED as HUD_COLLAPSED, font_preference, VIEW as HUD_VIEW, view_preferences
 from .overlay import OverlayData, OverlayWindow, target_key, fetch_connect_targets, sync_cooperative, fetch_cooperative_cargo, connect_request, find_joinable_sites, change_participation
 from .station_client import StationQueue, StationTracker, from_capi, from_market_file
 from .carrier_client import CarrierQueue,CarrierTracker,market_packet
+from .carrier_backfill import CarrierBackfill
 from .overlay import connect_request
 from .updater import ManualUpdateChecker, DOWNLOAD_PAGE
 
 
-VERSION = "0.1.1-alpha.23"
+VERSION = "0.1.1-alpha.25"
 _carrier_queue=None
 _carrier_tracker=CarrierTracker()
 _carrier_var=None
@@ -256,6 +257,38 @@ def _plain_frame(parent):
     return ttk.Frame(parent, style=style)
 
 
+def _main_update_button(frame):
+    """One shared checker, UI-only polling; no HTTP on the Tk thread."""
+    timer=None
+    def click():
+        if _updater is None:return
+        state,_=_updater.snapshot()
+        if state=='available':webbrowser.open(DOWNLOAD_PAGE)
+        else:_updater.check()
+        refresh()
+    button=tk.Button(frame,text=_label('Проверить обновления','Check for updates'),command=click)
+    button.grid(row=0,column=2,sticky='w',padx=(4,0),pady=2)
+    def refresh():
+        nonlocal timer
+        if timer is not None:
+            try:frame.after_cancel(timer)
+            except tk.TclError:pass
+            timer=None
+        if _updater is None or not frame.winfo_exists():return
+        state,_=_updater.snapshot()
+        labels={'working':('Проверка…','Checking…'),'available':('Скачать обновление','Download update'),'current':('Актуально · проверить','Current · check'),'ahead':('Новее релиза · проверить','Ahead · check'),'idle':('Проверить обновления','Check for updates')}
+        button.configure(text=_label(*labels.get(state,('Ошибка · повторить','Error · retry'))),state='disabled' if state=='working' else 'normal')
+        timer=frame.after(250,refresh)
+    def destroy(event):
+        nonlocal timer
+        if event.widget is frame and timer is not None:
+            try:frame.after_cancel(timer)
+            except tk.TclError:pass
+            timer=None
+    frame.bind('<Destroy>',destroy,add='+');refresh()
+    return button
+
+
 def plugin_app(parent):
     global _overlay_window,_sync_parent,_sync_timer
     if _overlay_data is not None:
@@ -270,6 +303,7 @@ def plugin_app(parent):
     frame = tk.Frame(parent)
     tk.Button(frame, text="BSGW Connect", command=lambda: _open_control(parent.winfo_toplevel())).grid(row=0, column=0, sticky="w", padx=4, pady=2)
     tk.Label(frame, text="v" + VERSION).grid(row=0, column=1, sticky="w", padx=(2, 4), pady=2)
+    _main_update_button(frame)
     return frame
 
 
@@ -344,7 +378,7 @@ def _open_control(parent,section="supply"):
 
     def populate(rows, preserve=None):
         choices[:] = sorted(rows,key=lambda p:(p[0][0].casefold(),p[1].casefold(),p[0][1]))
-        picker.configure(values=[key[0]+" · "+name for key,name in choices])
+        picker.configure(values=[key[0]+" · "+display_site_name(name) for key,name in choices])
         selection.set("")
         if preserve:
             idx=next((i for i,(key,_) in enumerate(choices) if same(key,preserve)),None)
@@ -601,7 +635,7 @@ def _open_control(parent,section="supply"):
             list_token=None
             populate([])
         target=_sync_state["key"] if shared.get() and _sync_state and _sync_token==token else (_overlay_data.snapshot()[0] if _overlay_data and not shared.get() else None)
-        name=next((name for key,name in choices if same(key,target)),None)
+        name=next((display_site_name(name) for key,name in choices if same(key,target)),None)
         active.set((name+" · "+target[0] if name else target[0]) if target else "—")
         count=_queue.snapshot()["queued"] if _queue else 0
         presence.set(bool(config.get_int(_PRESENCE)))
@@ -626,7 +660,7 @@ def _label(ru, en):
 
 
 def plugin_start3(plugin_dir):
-    global _queue, _overlay_data, _station_queue, _updater,_carrier_queue,_hud_data
+    global _queue, _overlay_data, _station_queue, _updater,_carrier_queue,_hud_data,_carrier_backfill
     _updater = ManualUpdateChecker(VERSION)
     _overlay_data = OverlayData()
     _hud_data = HudData(_overlay_data)
@@ -636,6 +670,7 @@ def plugin_start3(plugin_dir):
     local_appdata = os.environ.get("LOCALAPPDATA", "")
     folder = (Path(local_appdata) / "EDMarketConnector" / "BSGWConnect"
               if local_appdata else Path(plugin_dir))
+    _carrier_backfill=CarrierBackfill(folder / "carrier-journal-cache.json")
     _carrier_queue=CarrierQueue(folder / "pending-carriers.json")
     _carrier_queue.configure(bool(config.get_int(_CARRIERS)),config.get_str(_TOKEN) or "",paused=_module_paused())
     _station_queue = StationQueue(folder / "pending-stations.json")
@@ -988,7 +1023,9 @@ def prefs_changed(cmdr, is_beta):
     config.set(_TOKEN,new_token)
     if _carrier_var is not None and new_token and not carrier_token_changed:
         config.set(_CARRIERS,int(bool(_carrier_var.get())))
-    if carrier_was_paused!=_module_paused() or carrier_was_enabled!=bool(config.get_int(_CARRIERS)):_carrier_tracker.reset()
+    if carrier_was_paused!=_module_paused() or carrier_was_enabled!=bool(config.get_int(_CARRIERS)):
+        _carrier_tracker.reset()
+        if _carrier_backfill is not None:_carrier_backfill.reset()
     if _carrier_queue is not None:_carrier_queue.configure(bool(config.get_int(_CARRIERS)),new_token,paused=_module_paused())
     if _station_var is not None and _station_queue is not None:
         config.set(_STATIONS, int(bool(_station_var.get())))
@@ -1007,6 +1044,8 @@ def prefs_changed(cmdr, is_beta):
         _queue.configure(enabled=bool(config.get_int(_ENABLED)), token=config.get_str(_TOKEN) or "", paused=_module_paused())
         _refresh_status()
 
+
+_carrier_backfill=None
 
 def journal_entry(cmdr, is_beta, system, station, entry, state):
     global _live_seen
@@ -1043,6 +1082,13 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
                 _,dock,at=item
                 _carrier_queue.submit(lambda dock=dock,at=at,cmdr=cmdr:market_packet(cmdr,dock,at,_market_file()))
             else:_carrier_queue.submit(item)
+    if _carrier_backfill is not None and _carrier_queue is not None and _carrier_queue.enabled and _live_seen and not is_beta:
+        if isinstance(entry,dict) and entry.get('event')=='LoadGame':_carrier_backfill.reset()
+        try:
+            from monitor import monitor
+            directory=monitor.currentdir or config.get_str('journaldir') or config.default_journal_dir
+        except Exception:directory=config.get_str('journaldir') or getattr(config,'default_journal_dir',None)
+        _carrier_backfill.schedule(_carrier_queue,_carrier_tracker,directory,cmdr,state.get('FID') if isinstance(state,dict) else None)
     payload = journal_payload(cmdr, is_beta, system, station, entry, state)
     if overlay_enabled and payload is not None:
         _overlay_data.observe(payload)

@@ -14,7 +14,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
-PLUGIN_FILES = ("__init__.py", "client.py", "load.py", "overlay.py", "overlay_names.json", "station_client.py", "carrier_client.py", "updater.py", "hud_data.py", "hud_engine.py", "hud_view.py", "hud_settings.py", "supply_core.js", "supply_host.js", "icons_core.js", "presentation_core.js", "hud_icons.py", "icon-map.json", "hud_presenter.py", "hud_control.py")
+PLUGIN_FILES = ("__init__.py", "client.py", "load.py", "overlay.py", "overlay_names.json", "station_client.py", "carrier_client.py", "carrier_backfill.py", "updater.py", "hud_data.py", "hud_engine.py", "hud_view.py", "hud_settings.py", "supply_core.js", "supply_host.js", "icons_core.js", "presentation_core.js", "hud_icons.py", "icon-map.json", "hud_presenter.py", "hud_control.py")
 PLUGIN_FILES += tuple('assets/'+name for name in ('OFL.txt','lt-gram-400.ttf','lt-gram-500.ttf','lt-gram-700.ttf','lt-gram-800.ttf','bsgw-emblem.png','emblem-44.png','icons-sources.json','station-carrier.png','station-coriolis.png','station-orbis.png','station-ocellus.png','station-outpost.png','station-surface.png','station-settlement.png','station-megaship.png','station-asteroid.png','station-orbital-installation.png','station-dodec.png','station-ground-installation.png','construction-generic.png','hud-settings.png','hud-lock.png','hud-unlock.png','hud-controls-source.json')) + ("README_RU.md",)
 
 PLUGIN_DIRECTORY = Path(__file__).resolve().parent / "BSGWConnect"

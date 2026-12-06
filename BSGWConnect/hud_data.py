@@ -11,7 +11,7 @@ from .overlay import label,connect_request,target_key,normalize_site,shortages
 
 def display_site_name(value):
     """Localise Frontier's raw first-port ship token for display only."""
-    return re.sub(r'^\$EXT_PANEL_ColonisationShip;\s*','Колонизационный корабль: ',str(value or ''),flags=re.I)
+    return re.sub(r'^Orbital Construction Site:\s*','Орбитальная стройка: ',re.sub(r'^\$EXT_PANEL_ColonisationShip;\s*','Колонизационный корабль: ',str(value or ''),flags=re.I),flags=re.I)
 
 def number(v,limit=1000000000):return type(v) is int and 0<=v<=limit
 

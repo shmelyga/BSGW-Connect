@@ -352,7 +352,7 @@ class HudView:
         return 'данные устарели' if person['status']=='expired' else 'подписан · груз —'
 
     def _card_height(self,group,w):
-        h=12+max(24,self.text_height(group['station'],16,True,w-93))+4
+        h=12+max(24,self.text_height(display_site_name(group['station']),16,True,w-93))+4
         h+=self.text_height(group.get('system') or 'Система —',14,False,w-95)+4
         meta=distance(group.get('distance_ly'),'св. л.')+' · '+distance(group.get('arrival_ls'),'св. с.')+' · '+('L' if group.get('pad')==3 else 'M' if group.get('pad')==2 else 'S' if group.get('pad')==1 else '—')+' · '+age(group.get('observed'))
         if group.get('docked'):meta+=' · Пристыкован'
@@ -367,10 +367,10 @@ class HudView:
         icon='construction-generic.png' if group.get('ledger') else station_icon(group.get('kind'))
         if icon:self.image(icon,8,y+8,24)
         else:self.text(10,y+8,'?',20,MUTED,True)
-        title_y=y+9;self.text(39,title_y,group['station'],16,CYAN,True,w-93)
+        title_y=y+9;self.text(39,title_y,display_site_name(group['station']),16,CYAN,True,w-93)
         self.copy(w-49,title_y+2,group['station']) if not group.get('ledger') else None
         self.text(w-13,title_y,'▸' if key in self.folded else '▾',14,CYAN,anchor='ne',action=lambda:self.toggle_group(key))
-        y=title_y+max(24,self.text_height(group['station'],16,True,w-93))+3
+        y=title_y+max(24,self.text_height(display_site_name(group['station']),16,True,w-93))+3
         self.text(8,y,group.get('system') or 'Система —',14,CYAN,width=w-95)
         if group.get('system'):self.copy(max(35,w-87),y+1,group['system'])
         self.text(w-8,y,fmt(group['tons'])+' т',14,GOLD,anchor='ne');y+=self.text_height(group.get('system') or 'Система —',14,False,w-95)+4

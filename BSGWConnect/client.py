@@ -23,7 +23,7 @@ from urllib.error import HTTPError, URLError
 ENDPOINT = "https://bsgw-75.ru/api/v1/colonization/journal"
 MAX_QUEUED = 2000
 MAX_SPOOL_BYTES = 3 * 1024 * 1024
-VERSION = "0.1.1-alpha.23"
+VERSION = "0.1.1-alpha.25"
 EVENTS = {"ColonisationConstructionDepot", "ColonisationContribution"}
 LOG = logging.getLogger("BSGWConnect")
 
