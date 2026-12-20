@@ -168,6 +168,85 @@ def ship_pad(symbol):
     return SHIP_PADS.get(symbol.casefold()) if isinstance(symbol,str) else None
 
 
+class NavigationState:
+    """Minimal scalar observations, exported only under a separate explicit opt-in."""
+    def __init__(self,lookup=None):
+        self.identity=None;self.at=0;self.fields={};self.lookup=lookup or self._module
+
+    @staticmethod
+    def _module(item):
+        try:
+            import outfitting
+            from config import config
+            # Exact installed EDMC module statistics; no invented module ID or fallback curve.
+            data=outfitting.moduledata or json.loads((config.app_dir_path/'modules.json').read_text())
+            value=data.get(item.lower(),{})
+            return value if isinstance(value,Mapping) else {}
+        except Exception:return {}
+
+    def reset(self):self.identity=None;self.at=0;self.fields={}
+
+    def observe(self,cmdr,entry,state,cargo):
+        if not isinstance(entry,Mapping) or not isinstance(state,Mapping):self.reset();return
+        kind=entry.get('event');sid=state.get('ShipID');at=int(stamp(entry.get('timestamp'))*1000)
+        if (not cmdr or type(sid) is not int or sid<=0 or state.get('Captain') or state.get('Taxi') or state.get('Dropship') or kind in ('Shutdown','ShutDown','Died','JoinACrew')):self.reset();return
+        if at<=0:return
+        if kind=='Loadout' and entry.get('ShipID',sid)!=sid:return
+        identity=(cmdr,sid)
+        changed=identity!=self.identity or kind=='LoadGame'
+        if changed:self.reset();self.identity=identity
+        relevant={'Loadout','FSDJump','LoadGame','FuelScoop','ReservoirReplenished','RefuelAll','RefuelPartial','Cargo','JetConeBoost','HeatDamage','HullDamage','UnderAttack','ModuleBuy','ModuleSell','ModuleStore','ModuleRetrieve','MassModuleStore','EngineerCraft'}
+        if not changed and kind not in relevant:return
+        if kind=='Cargo' and entry.get('Vessel','Ship')!='Ship':return
+        if at<self.at:return
+        self.at=at
+        def put(key,value):
+            if type(value) in (int,float) and math.isfinite(value) and value>=0:self.fields[key]={'value':value,'observedAt':at}
+        if kind in ('ModuleBuy','ModuleSell','ModuleStore','ModuleRetrieve','MassModuleStore','EngineerCraft'):
+            for k in ('tankCapacity','unladenMass','fsdOptimalMass','maxFuelPerJump','fuelMultiplier','fuelPower','guardianBoost','fuelScoop','fsdHealth'):self.fields.pop(k,None)
+        if kind=='Loadout':
+            self.fields={k:v for k,v in self.fields.items() if k in ('fuelMain','cargoMass','reservoirMass')}
+            put('unladenMass',entry.get('UnladenMass'));put('maxJumpRange',entry.get('MaxJumpRange'))
+            capacity=entry.get('FuelCapacity');put('tankCapacity',capacity.get('Main') if isinstance(capacity,Mapping) else None)
+            modules=entry.get('Modules')
+            if isinstance(modules,list) and all(isinstance(m,Mapping) for m in modules):
+                scoops=[m for m in modules if 'fuelscoop' in str(m.get('Item','')).lower()]
+                if not scoops or all(type(m.get('On')) is bool for m in scoops):self.fields['fuelScoop']={'value':any(m.get('On') for m in scoops),'observedAt':at}
+                boost=0;boost_known=True
+                for m in modules:
+                    item=str(m.get('Item',''));needed=str(m.get('Slot','')).lower()=='frameshiftdrive' or 'guardianfsdbooster' in item.lower();stats=(self.lookup(item) or {}) if needed else {}
+                    if 'guardianfsdbooster' in item.lower():
+                        b=stats.get('jumpboost');boost_known=boost_known and type(b) in (int,float) and type(m.get('On')) is bool
+                        if boost_known and m.get('On'):boost+=b
+                    if str(m.get('Slot','')).lower()!='frameshiftdrive':continue
+                    for field,key in [('optmass','fsdOptimalMass'),('maxfuel','maxFuelPerJump'),('fuelmul','fuelMultiplier'),('fuelpower','fuelPower')]:
+                        if type(stats.get(field)) in (int,float) and stats[field]>0:put(key,stats[field])
+                    engineering=m.get('Engineering');mods=engineering.get('Modifiers') if isinstance(engineering,Mapping) else []
+                    if engineering is not None and not isinstance(mods,list):
+                        self.fields.pop('fsdOptimalMass',None);self.fields.pop('maxFuelPerJump',None)
+                    for mod in (mods if isinstance(mods,list) else []):
+                        if not isinstance(mod,Mapping):continue
+                        key={'FSDOptimalMass':'fsdOptimalMass','MaxFuelPerJump':'maxFuelPerJump'}.get(mod.get('Label'))
+                        if key:put(key,mod.get('Value'))
+                    health=m.get('Health')
+                    if type(health) in (int,float) and 0<=health<=1:put('fsdHealth',health*100)
+                if boost_known:put('guardianBoost',boost)
+        if kind in ('FSDJump','LoadGame'):put('fuelMain',entry.get('FuelLevel'))
+        if kind=='FuelScoop':put('fuelMain',entry.get('Total'))
+        if kind=='ReservoirReplenished':put('fuelMain',entry.get('FuelMain'));put('reservoirMass',entry.get('FuelReservoir'))
+        if kind=='RefuelAll' and self.fields.get('tankCapacity'):put('fuelMain',self.fields['tankCapacity']['value'])
+        if kind=='RefuelPartial':self.fields.pop('fuelMain',None)
+        if kind in ('JetConeBoost','HeatDamage','HullDamage','UnderAttack'):self.fields.pop('fsdHealth',None)
+        if kind=='Cargo' and cargo.ship==identity and isinstance(cargo.inventory,Mapping):put('cargoMass',sum(cargo.inventory.values()))
+
+    def snapshot(self):
+        if not self.identity:return None
+        now=int(time.time()*1000)
+        if not now-180000<=self.at<=now+15000:return None
+        fields={k:dict(v) for k,v in self.fields.items() if now-180000<=v['observedAt']<=now+15000}
+        return {'sharing':True,'shipId':self.identity[1],'observedAt':self.at,'fields':fields}
+
+
 class CargoState:
     """Only local, current-ship HUD state; never included in an upload."""
     def __init__(self):
@@ -577,6 +656,7 @@ class OverlayData:
         self.next_poll = 0
         self.cancel = threading.Event()
         self.cargo = CargoState()
+        self.navigation = NavigationState()
         self.cargo_observed_ms = 0
         self.server_mode = False
         self.cooperative_report = None
@@ -611,6 +691,14 @@ class OverlayData:
     def cargo_snapshot(self):
         with self.lock:
             return self.cargo.snapshot()
+
+    def observe_navigation(self,cmdr,entry,state,enabled=True):
+        with self.lock:
+            if enabled:self.navigation.observe(cmdr,entry,state,self.cargo)
+            else:self.navigation.reset()
+
+    def navigation_snapshot(self):
+        with self.lock:return self.navigation.snapshot()
 
     def cooperative_snapshot(self):
         with self.lock:
@@ -994,7 +1082,7 @@ class OverlayWindow:
         self.copy_widgets = []
         self.hud = self.hud_view = None
         self.hud_settings = self.hud_persist = None
-        self.font_preference='lt-gram'
+        self.font_preference='montserrat'
         self.view_settings={'columns':'auto','alternatives':False,'onlyBuy':False,'dockHighlight':True,'dockRaise':False,'dockExpand':False}
         self.geometry_preferences={'x':24,'y':72,'width':410,'height':650}
         self.actual_geometry=None;self.geometry_drag=None;self.game_bounds=None
@@ -1157,7 +1245,7 @@ class OverlayWindow:
         self.drawn = None
 
     def configure_font(self,value):
-        value=value if value in ('lt-gram','segoe-ui') else 'lt-gram'
+        value=value if value in ('montserrat','segoe-ui') else 'montserrat'
         if value!=self.font_preference:self.font_preference=value;self.drawn=None
 
     def update_view(self,persist=True,**values):
@@ -1190,7 +1278,7 @@ class OverlayWindow:
         horizontal='w' if x<32 else 'e' if x>=g['width']-32 else ''
         if vertical and horizontal:mode=vertical+horizontal
         else:mode=('n' if y<10 else 's' if y>=g['height']-10 else '')+('w' if x<10 else 'e' if x>=g['width']-10 else '')
-        if self.collapsed:mode='e' if 'e' in mode else 'w' if 'w' in mode else ''
+        if self.collapsed or getattr(self,'nav_active',False):mode='e' if 'e' in mode else 'w' if 'w' in mode else ''
         return mode
 
     def geometry_cursor(self,event=None):
@@ -1209,7 +1297,7 @@ class OverlayWindow:
         x=event.x_root-(bounds[0]+g['x']);y=event.y_root-(bounds[1]+g['y'])
         if not 0<=x<g['width'] or not 0<=y<g['height']:return
         if mode is None or mode=='move':mode=self.geometry_hit(event) or mode
-        if self.collapsed and mode and mode!='move':mode='e' if 'e' in mode else 'w' if 'w' in mode else ''
+        if (self.collapsed or getattr(self,"nav_active",False)) and mode and mode!='move':mode='e' if 'e' in mode else 'w' if 'w' in mode else ''
         if not mode:return
         self.geometry_drag=(mode,event.x_root,event.y_root,dict(g));self.geometry_cursor(event);return 'break'
 
@@ -1230,7 +1318,7 @@ class OverlayWindow:
             if 'n' in mode:g['y']=start['y']+start['height']-minh
             g['height']=minh
         g['x']=max(0,g['x']);g['y']=max(0,g['y'])
-        if self.collapsed:g['height']=self.geometry_preferences['height']
+        if self.collapsed or getattr(self,'nav_active',False):g['height']=self.geometry_preferences['height']
         self.geometry_preferences=g;self.drawn=None
         if time.monotonic()-self._geometry_draw_at>=1/30:
             self._geometry_draw_at=time.monotonic();self.render()
@@ -1318,21 +1406,25 @@ class OverlayWindow:
         if self.hud_view is None:
             for child in w.winfo_children():child.destroy()
             self.hud_view=HudView(w,self,{'copy':self._copy_system,'collapse':self.toggle_collapsed,'interact':self._hud_interact,'settings':lambda:self.hud_settings() if self.hud_settings else None,'lock':self._hud_lock})
-        if not self.collapsed and (previous or following) and not self.scroll_held:self.hud_view.body.yview_scroll(-1 if previous else 1,'pages')
+        if not self.collapsed and not getattr(self,'nav_active',False) and (previous or following) and not self.scroll_held:self.hud_view.body.yview_scroll(-1 if previous else 1,'pages')
         self.scroll_held=previous or following
-        display=(model,self.collapsed,self.interactive,self.settings_mode,self.scale,self.opacity,width,height,self.font_preference,dict(self.view_settings),self.supplier_sort,int(time.time()//60))
+        navigator=getattr(self,'navigator',None)
+        self.nav_view=navigator.view() if navigator else None
+        if not self.nav_view:self.show_supply=False
+        self.nav_active=bool(self.nav_view and not getattr(self,'show_supply',False))
+        display=(self.nav_view if self.nav_active else model, self.nav_active, bool(self.nav_view),getattr(self,"rhino_ready",lambda:False)(),self.collapsed,self.interactive,self.settings_mode,self.scale,self.opacity,width,height,self.font_preference,dict(self.view_settings),self.supplier_sort,int(time.time()//60))
         if self.drawn!=display:
             self.phase='canvas_draw';natural=self.hud_view.render(model,self.scale,width,collapsed=self.collapsed,height=height)
-            height=min(max(120,game_height-8),natural if self.collapsed else max(height,self.hud_view.minimum_height))
+            height=min(max(120,game_height-8),natural if self.collapsed or self.nav_active else max(height,self.hud_view.minimum_height))
             self.phase='tk_layout';w.geometry(str(px(width))+'x'+str(px(height)));self.drawn=display
-        elif self.collapsed:height=min(max(120,game_height-8),self.hud_view.minimum_height)
+        elif self.collapsed or self.nav_active:height=min(max(120,game_height-8),self.hud_view.minimum_height)
         left=min(pref['x'],max(0,game_width-width));top=min(pref['y'],max(0,game_height-height))
         self.actual_geometry={'x':px(left),'y':px(top),'width':px(width),'height':px(height)}
         self.phase='tk_layout';w.update_idletasks();self.phase='native_style';hwnd=self.game.apply(w,self.interactive or self.settings_mode)
         if w.state()=='withdrawn':
             self.phase='tk_show';w.deiconify();self.phase='native_style';hwnd=self.game.apply(w,self.interactive or self.settings_mode)
         self.phase='native_position';self.game.position(hwnd,px(x+left),px(y+top))
-        self.status='visible' if model else 'waiting_target';self.last_game_status=self.status
+        self.status='visible' if model or self.nav_active else 'waiting_target';self.last_game_status=self.status
         if not self.last_error.startswith('clipboard:'):self.last_error=''
         self.phase='visible'
     def _hud_page(self,delta):
@@ -1383,6 +1475,11 @@ class OverlayWindow:
         x, y, width, height = game
         rows = shortages(site)
         supplier_locks=self.data.supplier_lock_snapshot()
+        from .hud_view import load_fonts,font_family
+        if self.font_preference=='montserrat':
+            try:load_fonts()
+            except (OSError,AttributeError):self.note_warning('font_load_unavailable')
+        family=font_family(self.parent,self.font_preference)
         font_size = max(8, round(10 * self.scale / 100))
         cargo_capacity, inventory = self.data.cargo_snapshot()
         cooperative, shared_ready = self.data.cooperative_view(site,inventory)
@@ -1436,7 +1533,7 @@ class OverlayWindow:
             en = self.english
             def cell(text, row, col, color=fg, span=1, bold=False, align="w", wrap=0, action=None):
                 item = tk.Label(w, text=text, bg=bg, fg=color, justify="left",
-                         font=("Segoe UI", font_size, "bold" if bold else "normal"),
+                         font=(family, font_size, "bold" if bold else "normal"),
                          wraplength=wrap, anchor=align)
                 item.grid(row=row, column=col, columnspan=span, sticky="ew", padx=5, pady=1)
                 if action:
@@ -1449,7 +1546,7 @@ class OverlayWindow:
                 group.pack(side="left", anchor="w")
                 action = lambda event: self._copy_system(value, event)
                 item = tk.Label(group, text=text, bg=bg, fg=green, anchor="w",
-                                font=("Segoe UI", font_size, "bold" if bold else "normal"),
+                                font=(family, font_size, "bold" if bold else "normal"),
                                 cursor="hand2", padx=0, pady=0)
                 item.pack(side="left")
                 item.bind("<Button-1>", action)
@@ -1473,7 +1570,7 @@ class OverlayWindow:
                 return line
             def plain_part(parent, text, color=fg):
                 tk.Label(parent, text=text, bg=bg, fg=color, padx=0, pady=0,
-                         font=("Segoe UI", font_size)).pack(side="left")
+                         font=(family, font_size)).pack(side="left")
             source_label = {"personal": (" · PERSONAL" if en else " · ЛИЧНАЯ"), "fleet": (" · FLEET" if en else " · ШТАБ"), "server": (" · SERVER" if en else " · СЕРВЕР")}.get(self.source, "")
             cell("BSGW // COLONIZATION" + source_label, 0, 0, gold, 4, True)
             control = ("[+]" if self.collapsed else "[−]")

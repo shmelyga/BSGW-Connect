@@ -46,7 +46,21 @@ def docked(group,dock):
     if not dock:return False
     if station_key(group.get('system'),group.get('station'))!=station_key(dock.get('system'),dock.get('station')):return False
     a=str(group.get('marketId') or '');b=str(dock.get('marketId') or '')
-    return not a or not b or a==b
+    return bool(a and b and a==b)
+
+def _dock_sort_target(groups, dock):
+    """A unique legacy port name is a sort hint only, never proof of a market."""
+    if not dock or not dock.get('marketId') or not dock.get('system') or not dock.get('station'):
+        return None
+    key = station_key(dock['system'], dock['station'])
+    matches = [g for g in groups if not g.get('ledger') and
+               station_key(g.get('system'), g.get('station')) == key]
+    for group in matches:
+        if group.get('docked'):
+            return group
+    if len(matches) == 1 and not matches[0].get('marketId'):
+        return matches[0]
+    return None
 
 def _unload_groups(model):
     source=model.get('source') or {};meta=source.get('meta') or {};goods={}
@@ -77,7 +91,7 @@ def project(model,settings=None):
             if item.get('color')!='alternative' and (item.get('tons') is None or item.get('tons',0)>0):
                 first.setdefault(item['id'],group['key'])
                 if item.get('tons') is not None:allocated[item['id']]=allocated.get(item['id'],0)+item['tons']
-    leftovers=[]
+    leftovers=[];covered=[]
     for identifier,g in goods.items():
         if identifier in first:
             residual=max(0,(g.get('buy') or 0)-allocated.get(identifier,0))
@@ -85,7 +99,13 @@ def project(model,settings=None):
             continue
         lock=packet.get('suppliers',{}).get('locks',{}).get(identifier)
         amount=(None if g.get('stock') is None else 0) if model.get('mode')=='unload' else g.get('buy')
+        if model.get('mode')!='unload' and amount==0 and not model.get('stale'):
+            covered.append({'id':identifier,'name':g.get('name',identifier),'tons':0,'color':'covered'})
+            first[identifier]='covered'
+            continue
         leftovers.append({'id':identifier,'name':g.get('name',identifier),'tons':amount,'locked':bool(lock) and model.get('mode')!='unload','lockTarget':lock,'blocked':bool(lock),'explanation':('Закреплено: '+str(lock.get('system',''))+' / '+str(lock.get('station',''))+'. Поставщик недоступен в текущей выдаче или фильтрах; замочек сохранён.') if lock else '','color':'recommended' if (amount or 0)>0 else 'covered'})
+    if covered:
+        groups.append({'key':'covered','system':model.get('siteSystem',''),'station':'В пути или на складе ФК' if model.get('mode')=='load' else 'В пути до стройки','kind':'construction','ledger':True,'goods':covered})
     if leftovers:
         groups.append({'key':'ledger','system':model.get('siteSystem',''),'station':'Потребности без назначения','kind':'construction','ledger':True,'goods':leftovers,'distance_ly':None,'arrival_ls':None})
         for item in leftovers:first.setdefault(item['id'],'ledger')
@@ -119,12 +139,35 @@ def project(model,settings=None):
             if not alternative:main.append(row)
         group['goods']=rows;group['positions']=len(main)
         group['tons']=None if any(r['buy'] is None for r in main) else sum(r['buy'] for r in main)
+    market=model.get('localMarket')
+    if market and docked(market,model.get('docked')) and model.get('mode')!='unload' and not model.get('stale'):
+        here=next((group for group in groups if group.get('docked')),None)
+        if here is None:
+            here={**market,'key':'dock:'+market['marketId'],'goods':[],'positions':0,'tons':0,'docked':True}
+            groups.append(here)
+        here['currentMarket']=True
+        here['observed']=market['observed']
+        for identifier,(volume,price) in market['quotes'].items():
+            g=goods.get(identifier)
+            if not g or not (g.get('buy') or 0)>0:continue
+            row=next((r for r in here['goods'] if r['id']==identifier),None)
+            if not row:
+                # The local quote can be outside the pad, distance or lock filters.
+                # It is informational only and never reserves cargo or adds trips.
+                row={'id':identifier,'name':g['name'],'remaining':g['remaining'],'transit':None,
+                     'buy':None,'partial':False,'alternative':True,'infoOnly':True,
+                     'people':[],'peopleKnown':True,'stock':0}
+                here['goods'].append(row)
+            possible=min(volume,g['buy']) if price else 0
+            row['quote']=f"Запас {volume} т · {price} кр./т · доступно {possible} т" if price else 'Нет предложения о продаже'
+            if row.get('infoOnly'):row['quote']+=' · вне плана'
     groups=[g for g in groups if g['goods']]
     sort=settings.get('sort','near')
+    raised=_dock_sort_target(groups,model.get('docked')) if settings.get('dockRaise') else None
     def order(g):
         value={'near':g.get('distance_ly'),'arrival':g.get('arrival_ls'),'goods':g['positions'],'tons':g['tons']}.get(sort)
         if sort in ('goods','tons') and value is not None:value=-value
-        return (bool(settings.get('dockRaise') and not g.get('docked')),value is None,value if type(value) in (int,float) and math.isfinite(value) else 0,str(g.get('station','')).casefold() if sort=='name' else '',g['key'])
+        return (not g.get('currentMarket'),g is not raised,value is None,value if type(value) in (int,float) and math.isfinite(value) else 0,str(g.get('station','')).casefold() if sort=='name' else '',g['key'])
     groups.sort(key=order)
     known_transit=sum(min(g['remaining'],(g.get('own') or 0)+(g.get('otherFresh',g.get('other')) or 0)) for g in goods.values())
     incomplete=any(g.get('own') is None or g.get('other') is None for g in goods.values()) or bool(model.get('stale'))

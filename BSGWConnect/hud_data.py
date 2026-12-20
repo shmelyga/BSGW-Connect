@@ -53,11 +53,16 @@ class HudData:
         self.enabled=False;self.server=False;self.token='';self.generation=0;self.packet=None;self.received=0.;self.markets={};self.model=None;self.busy=False;self.next_network=0.;self.next_build=0.;self.local_stamp=None;self.error='';self.command=None
         self.preferences={'radius':30,'ageHours':168,'carriers':'exclude','pad':'auto','planMode':'stops','cargoCapacity':None,'manualCapacity':False};self.signature=None;self.expected=None
         self.action_status=None;self.action_counter=0
+        self.dock_stamp=None
+        self.market_dock=None
+        from .station_client import LocalMarket
+        self.local_market=LocalMarket()
     def configure(self,enabled,server,token,pad,preferences=None,expected=None):
         with self.lock:
             incoming={**self.preferences,**(preferences or {}),'pad':pad}
             signature=(enabled,server,token,json.dumps(incoming,sort_keys=True),expected)
             if signature==self.signature:return
+            if not enabled or token!=self.token:self.local_market.clear()
             self.expected=expected;self.signature=signature;self.generation+=1;self.enabled=enabled;self.server=server;self.token=token;self.preferences=incoming
             self.packet=None;self.model=None;self.received=0;self.next_network=self.next_build=0;self.markets={};self.local_stamp=None;self.error='';self.command=None
             self.action_status=None
@@ -75,16 +80,20 @@ class HudData:
                 m['pages']=[]
                 m['stations']=[]
             if m:m['offline']=bool(self.error);m['error']=self.error
-            if m and hasattr(self.legacy,'station_snapshot'):m['docked']=self.legacy.station_snapshot()
+            if m and hasattr(self.legacy,'station_snapshot'):
+                m['docked']=self.legacy.station_snapshot()
+                if m.get('marketRevision')!=self.local_market.revision:m.pop('localMarket',None)
             return m
     def poll(self):
         cargo,stamp,capacity,pad=self.legacy.cooperative_ship_snapshot()
         with self.lock:
             now=time.monotonic()
-            changed=(stamp,capacity,pad)!=self.local_stamp
+            dock=self.legacy.station_snapshot() if hasattr(self.legacy,'station_snapshot') else None
+            dock_stamp=(dock,self.local_market.revision) if dock else None
+            changed=(stamp,capacity,pad)!=self.local_stamp or dock_stamp!=self.dock_stamp
             due=now>=self.next_network or changed or self.command is not None or self.model is None or self.model.get('deadline',float('inf'))<=now
             if not self.enabled or self.busy or now<self.next_build or not due:return
-            self.busy=True;self.next_build=now+1;self.local_stamp=(stamp,capacity,pad)
+            self.busy=True;self.next_build=now+1;self.local_stamp=(stamp,capacity,pad);self.dock_stamp=dock_stamp
             generation=self.generation;network=now>=self.next_network;self.next_network=now+15 if network else self.next_network
             config=(self.server,self.token,copy.deepcopy(self.preferences));command=self.command;self.command=None
         threading.Thread(target=self._refresh,args=(generation,network,config,command),daemon=True,name='BSGW HUD projection').start()
@@ -292,17 +301,33 @@ class HudData:
                 return m
         m['remaining']=sum(g['remaining'] for g in m['goods'])
         if not reference:m['notice']='Система ФК неизвестна; поиск не выполняется.';return m
+        dock=self.legacy.station_snapshot() if hasattr(self.legacy,'station_snapshot') else None
+        # The previous search may predate the station's latest market report.
+        # Do one refresh on arrival, never on every cargo or Market event.
+        refresh_dock=bool(dock and dock!=self.market_dock)
+        if need or not dock:self.market_dock=dock
         results={};query_pad=prefs['pad'] if prefs['pad']!='auto' else {'S':'any','M':'M','L':'L'}.get(pad,'L')
         for g in need:
             query={'commodity':g['id'],'reference':reference,'radius':prefs['radius'],'mode':'buy','min_volume':1,'max_age':math.ceil(prefs['ageHours']/24),'carriers':prefs['carriers'],'pad':query_pad,'sort':'distance'};cache_key=json.dumps(query,sort_keys=True)
             cached=self.markets.get(cache_key)
-            if cached is None or time.monotonic()-cached[0]>300:
+            fresh_cache=cached is not None and time.monotonic()-cached[0]<=300
+            if refresh_dock or not fresh_cache:
                 try:
                     result=self.legacy.fetch('/api/v1/trade/search',query);result=result.get('data',result);self.markets[cache_key]=(time.monotonic(),result)
-                except Exception:result={'items':[],'error':'market_unavailable'}
+                except Exception:
+                    if fresh_cache:
+                        result={**cached[1],'complete':False,'exhaustive':False}
+                        self.markets[cache_key]=(cached[0],result)
+                    else:
+                        result={'items':[],'error':'market_unavailable'}
             else:result=cached[1]
             result={**result,'items':[o for o in result.get('items',[]) if self._fresh_offer(o,prefs['ageHours'],query_pad)]};results[g['id']]=result
-        plan=self.engine({'need':need,'results':results,'locks':locks,'mode':prefs['planMode'],'capacity':m['capacity']})
+        # Re-read after the requests in case the pilot undocked.
+        dock=self.legacy.station_snapshot() if hasattr(self.legacy,'station_snapshot') else None
+        market=self.local_market.snapshot(dock)
+        if market:
+            self._apply_local_market(m,market,reference,results,prefs,query_pad)
+        plan=self.engine({'need':need,'results':results,'reference':reference,'currentMarketId':(dock or {}).get('marketId'),'locks':locks,'mode':prefs['planMode'],'capacity':m['capacity']})
         m['planned']=plan['plan']['coveredTons'];m['missing']=sum(g['tons'] for g in plan['plan']['missing'])
         m['trips']=plan['trips']['deliveryTrips'] if plan.get('trips') else None
         m['stations']=[{'key':st['key'],'system':st['order']['system'],'station':st['order']['station'],'marketId':str(st['order'].get('market_id') or ''),'kind':st['order'].get('station_type',''),'distance_ly':st['order'].get('distance_ly'),'arrival_ls':st['order'].get('arrival_ls'),'pad':st['order'].get('pad'),'observed':st['order'].get('reported_at'),'goods':st['goods'],'tons':st['tons']} for st in plan.get('presentation',[])]
@@ -314,6 +339,47 @@ class HudData:
             m['pages'].append({'key':'missing:'+g['id'],'system':'','station':'Поставщик не найден','kind':'unknown','goods':[{**g,'name':label(g['id']),'locked':g['id'] in locks}], 'missing':True})
         if any(not result.get('complete',False) and not result.get('exhaustive',False) for result in results.values()):m['limited']=True
         return m
+    def _apply_local_market(self,model,market,reference,results,prefs,pad):
+        from .overlay import stamp
+        mid=market['marketId']
+        local=market['system'].casefold()==reference.casefold()
+        carrier='carrier' in market['kind'].casefold()
+        allowed=prefs['carriers']=='all' or (carrier and prefs['carriers']=='only') or (not carrier and prefs['carriers']=='exclude')
+        # Location can omit LandingPads after restart. Borrow only a known
+        # pad from fresh offers for this exact port. Never copy price or stock.
+        size=market['pad']
+        if size is None:
+            pads={o.get('pad') for result in results.values() for o in result.get('items',[])
+                  if str(o.get('market_id'))==mid
+                  and str(o.get('system')).casefold()==market['system'].casefold()
+                  and str(o.get('station')).casefold()==market['station'].casefold()
+                  and type(o.get('pad')) is int and o['pad'] in (1,2,3)}
+            if len(pads)==1:size=pads.pop()
+        quotes={}
+        for good in model['goods']:
+            key=good['id']
+            quote=market['quotes'].get(key.replace('_','').lower())
+            items=results.get(key,{}).get('items',[])
+            if quote is None:
+                if key.replace('_','').lower() in market['traded']:
+                    items[:]=[o for o in items if str(o.get('market_id'))!=mid]
+                continue
+            prior=[o for o in items if str(o.get('market_id'))==mid]
+            if any((stamp(o.get('reported_at') or o.get('observed_at')) or 0)>stamp(market['observed']) for o in prior):continue
+            quotes[key]=quote
+            # A local zero supersedes a positive older quote, even if the new
+            # observation fails a recommendation filter. Never update shared cache.
+            items[:]=[o for o in items if str(o.get('market_id'))!=mid]
+            distance=0 if local else next((o.get('distance_ly') for o in prior if str(o.get('system')).casefold()==market['system'].casefold()),None)
+            volume,price=quote
+            if not allowed or not volume or not price or not isinstance(distance,(float,int)) or not 0<=distance<=prefs['radius']:continue
+            order={'market_id':int(mid),'system':market['system'],'station':market['station'],
+                   'station_type':market['kind'],'pad':size,'arrival_ls':market['arrival_ls'],
+                   'distance_ly':distance,'volume':volume,'price':price,'reported_at':market['observed']}
+            if self._fresh_offer(order,prefs['ageHours'],pad):items.append(order)
+        model['marketRevision']=market['revision']
+        model['localMarket']={**market,'quotes':quotes}
+
     @staticmethod
     def _fresh_offer(o,hours,pad):
         from .overlay import stamp

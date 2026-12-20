@@ -16,7 +16,7 @@ def shell(parent,owner,config,version):
     if parent.state()!='withdrawn':window.transient(parent)
     window.geometry('460x760');window.minsize(360,360)
     choice=font_preference(config)
-    if choice=='lt-gram':
+    if choice=='montserrat':
         try:load_fonts()
         except (OSError,AttributeError):
             if owner:owner.note_warning('font_load_unavailable')
@@ -24,7 +24,7 @@ def shell(parent,owner,config,version):
     try:
         font=tkfont.Font(root=window,family=family,size=-14);bold=tkfont.Font(root=window,family=family,size=-16,weight='bold')
     except tk.TclError:
-        if choice!='lt-gram':raise
+        if choice!='montserrat':raise
         if owner:owner.note_warning('font_original_failed')
         family=font_family(window,'segoe-ui')
         font=tkfont.Font(root=window,family=family,size=-14);bold=tkfont.Font(root=window,family=family,size=-16,weight='bold')
@@ -81,7 +81,9 @@ def shell(parent,owner,config,version):
     for key,title in [('supply','Снабжение'),('hud','HUD'),('diagnostics','Диагностика')]:
         pages[key]=page();buttons[key]=button(bar,text=title,command=lambda k=key:select(k));buttons[key].pack(side='left',fill='x',expand=True)
     window._bsgw_select=select;window._bsgw_pages=pages;select('supply')
-    return SimpleNamespace(window=window,widgets=widgets,supply=pages['supply'].inner,hud=pages['hud'].inner,diagnostics=pages['diagnostics'].inner,select=select,font=font)
+    footer=frame(pages['supply'].outer,padding=6)
+    footer.pack(side='bottom',fill='x',before=pages['supply'].outer.pack_slaves()[0])
+    return SimpleNamespace(window=window,widgets=widgets,supply_footer=footer,supply=pages['supply'].inner,hud=pages['hud'].inner,diagnostics=pages['diagnostics'].inner,select=select,font=font)
 
 class Form:
     def __init__(self,parent,window,widgets):self.parent=parent;self.window=window;self.w=widgets;self.row=0;parent.columnconfigure(1,weight=1)
@@ -122,19 +124,35 @@ class Panels:
         self.form.button('Выбрать все доступные',self.select_all)
         prefs=preferences(config);self.pad_names={'Авто (Connect)':'auto','Любая':'any','M и L':'M','L':'L'};self.carrier_names={'Исключить':'exclude','Все':'all','Только ФК':'only'}
         self.radius=self.form.entry('Радиус, св. л.',prefs['radius'])
+        extra=shell.widgets.Frame(supply)
+        def toggle_extra():
+            if extra.grid_info():extra.grid_remove()
+            else:extra.grid()
+        self.form.button('Дополнительные настройки',toggle_extra)
+        extra.grid(row=self.form.row,column=0,columnspan=2,sticky='ew')
+        extra.grid_remove()
+        self.form=Form(extra,shell.window,shell.widgets)
         self.age,_=self.form.option('Давность, ч.',[str(n) for n in (1,6,24,72,168,336,720)],str(prefs['ageHours']))
         self.pad,_=self.form.option('Площадка',list(self.pad_names),next(k for k,v in self.pad_names.items() if v==prefs['pad']))
         self.foreign,_=self.form.option('Сторонние ФК',list(self.carrier_names),next(k for k,v in self.carrier_names.items() if v==prefs['carriers']))
         self.plan,_=self.form.option('План',['Меньше остановок','Ближайшие'],'Меньше остановок' if prefs['planMode']=='stops' else 'Ближайшие')
         self.manual=self.form.boolean('Ручная вместимость, т',prefs['manualCapacity']);self.capacity=self.form.entry('Вместимость',prefs['cargoCapacity'] or '')
         self.form.text('Автовместимость берётся из данных текущего корабля. Давность фильтруется по часам на клиенте; API запрашивается с округлением до суток. Выдача может быть ограничена.')
-        self.supply_notice=self.form.text('',GOLD);self.form.button('Применить снабжение',self.save_supply);self.form.button('Обновить контекст API',self.read_context)
+        footer=shell.supply_footer
+        self.supply_notice=shell.widgets.Label(footer,text='Сохранённые настройки',fg=GOLD,wraplength=340)
+        self.supply_notice.pack(fill='x')
+        shell.widgets.Button(footer,text='Применить снабжение',command=self.save_supply).pack(side='left',expand=True,fill='x')
+        shell.widgets.Button(footer,text='Обновить API',command=self.read_context).pack(side='right')
+        for field in (self.radius,self.age,self.pad,self.foreign,self.plan,self.manual,self.capacity):
+            field.trace_add('write',lambda *args:self.supply_notice.configure(text='Есть изменения. Нажмите «Применить снабжение».'))
         self.mode.trace_add('write',lambda *args:self.mark_dirty());self.carrier.trace_add('write',lambda *args:self.mark_dirty())
         self._hud_form()
         self.diag=Form(shell.diagnostics,shell.window,shell.widgets);self.diag.row=1;self.diagnostic=self.diag.text('')
 
     def mark_dirty(self):
-        if not self.hydrating:self.dirty=True
+        if not self.hydrating:
+            self.dirty=True
+            self.supply_notice.configure(text='Направление изменено. Нажмите «Применить снабжение».')
         enabled=self.modes.get(self.mode.get())!='direct'
         for var,widget in self.checks.values():widget.configure(state='normal' if enabled and not (self.base or {}).get('legacyApi') else 'disabled')
 
@@ -191,7 +209,7 @@ class Panels:
                     if site['status']!='active' or eligible is not None and site['marketId'] not in eligible:continue
                     var=tk.IntVar(self.shell.window,int(site['marketId'] in context.get('sites',[]) or context.get('mode')=='direct' and site['marketId']==(packet.get('target') or {}).get('marketId')))
                     widget=self.shell.widgets.Checkbutton(self.site_frame,text=display_site_name(site['name']),variable=var,command=self.mark_dirty,wraplength=390);widget.pack(anchor='w',fill='x');self.checks[site['marketId']]=(var,widget)
-                self.hydrating=False;self.fingerprint=fingerprint;self.mark_dirty();self.dirty=False
+                self.fingerprint=fingerprint;self.mark_dirty();self.hydrating=False;self.dirty=False
             self.carrier_menu.configure(state='normal' if self.names and not legacy else 'disabled')
             self.context_note.configure(text='Прежний API: работает прямое снабжение. Контекст ФК и обратные замки требуют API D.' if legacy else 'Нет доступных ФК' if not self.names else 'Нет активных строек: выберите цель или проверьте доступ' if not self.checks else 'Контекст прочитан с сервера. Для прямого снабжения используется активная цель.')
         if self.pending and status and status['id']==self.pending:
@@ -223,12 +241,12 @@ class Panels:
                 context=self.base['context'];body={'action':'transport','targetRevision':self.base['revision'],'revision':context['revision'],'mode':desired,'carrierId':self.names.get(self.carrier.get()) if desired!='direct' else None,'system':(self.base.get('target') or {}).get('system',''),'sites':chosen if desired!='direct' else [],'taskId':context.get('taskId') or ''}
             self.config.set(PREFERENCES,json.dumps(values));self.config.set('BSGWConnectOverlaypad',values['pad']);self.apply()
             if body is not None:self.pending=self.hud.action(body);self.supply_notice.configure(text='Фильтры сохранены; изменение контекста ожидает подтверждения сервера.')
-            else:self.supply_notice.configure(text='Фильтры сохранены.')
+            else:self.supply_notice.configure(text='Снабжение применено.')
         except (ValueError,KeyError) as error:self.supply_notice.configure(text=str(error))
 
     def _hud_form(self):
         form=Form(self.shell.hud,self.shell.window,self.shell.widgets);form.title('Оформление и геометрия HUD')
-        names={'LT Gram':'lt-gram','Segoe UI':'segoe-ui'};font,_=form.option('Шрифт',list(names),next(k for k,v in names.items() if v==font_preference(self.config)))
+        names={'Montserrat':'montserrat','Segoe UI':'segoe-ui'};font,_=form.option('Шрифт',list(names),next(k for k,v in names.items() if v==font_preference(self.config)))
         sliders={}
         for key,title,low,high,value in [('scale','Масштаб, %',70,130,self.owner.scale),('opacity','Прозрачность, %',40,95,round(self.owner.opacity*100))]:
             form.text(title);var=tk.IntVar(self.shell.window,value=value);widget=tk.Scale(form.parent,variable=var,from_=low,to=high,resolution=1,orient='horizontal',length=180,bg=BG,fg=FG,troughcolor=LINE,highlightthickness=0,font=self.shell.font);widget.grid(row=form.row,column=0,columnspan=2,sticky='ew');form.row+=1;sliders[key]=var
@@ -244,6 +262,8 @@ class Panels:
                 if any(value<0 or value>16384 for value in g.values()) or g['width']<160 or g['height']<160:raise ValueError('Проверьте геометрию: размеры от 160 px, значения до 16384.')
                 for value in hotkeys.values():
                     if value.get().strip().lower()!='off' and parse_hotkey(value.get()) is None:raise ValueError('Проверьте сочетания клавиш.')
+                active=[parse_hotkey(v.get()) for v in hotkeys.values() if parse_hotkey(v.get())]
+                if len(active)!=len(set(active)):raise ValueError('Одно сочетание назначено нескольким действиям.')
                 self.config.set(FONT,names[font.get()])
                 for key,var in sliders.items():self.config.set('BSGWConnectOverlay'+key,str(var.get()))
                 for key,var in hotkeys.items():self.config.set('BSGWConnectOverlay'+key,var.get())

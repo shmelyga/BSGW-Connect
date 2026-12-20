@@ -200,6 +200,64 @@ class StationTracker:
         return None
 
 
+class LocalMarket:
+    """One local HUD observation. Reading the file is deferred to the HUD worker."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.revision=0
+        self.clear()
+
+    def clear(self):
+        with self.lock:
+            self.tracker=StationTracker()
+            self.traded=set()
+            self.pending=self.value=None
+            self.revision+=1
+
+    def observe(self,cmdr,live,beta,system,station,entry,state,path):
+        with self.lock:
+            previous=self.tracker.context
+            self.tracker.journal(cmdr,live,beta,system,station,entry,state)
+            context=self.tracker.context
+            event=entry.get('event') if isinstance(entry,Mapping) else None
+            if context and event in ('MarketBuy','MarketSell') and market_id(entry.get('MarketID'))==context['event']['MarketID']:
+                raw=entry.get('Type')
+                if isinstance(raw,str) and re.fullmatch(r'[a-zA-Z0-9_]{2,80}',raw):
+                    self.traded.add(raw.lower().replace('_',''))
+                    self.revision+=1
+                    return
+            if previous is not context or event in ('Market','MarketBuy','MarketSell','JoinACrew','Fileheader','Location'):
+                self.traded.clear()
+                self.pending=self.value=None
+                self.revision+=1
+                if event in ('JoinACrew','Fileheader') or event=='Location' and entry.get('Docked') is not True:
+                    self.tracker.context=None
+                if context and event=='Market':
+                    self.pending=context,dict(entry),path
+
+    def snapshot(self,dock):
+        with self.lock:
+            pending=self.pending
+            revision=self.revision
+        if pending:
+            value=from_market_file(*pending)
+            with self.lock:
+                if revision!=self.revision:return None
+                self.pending=None
+                self.value=value
+        with self.lock:
+            value=self.value
+            if not value or not dock:return None
+            event=value['event']
+            if (str(event['MarketID'])!=str(dock.get('marketId')) or not same(value['system'],dock.get('system'))
+                    or not same(value['station'],dock.get('station')) or not fresh(event['timestamp'])):return None
+            return {'system':value['system'],'station':value['station'],'marketId':str(event['MarketID']),
+                    'kind':event['stationType'],'pad':event['pad'],'arrival_ls':event['arrivalLs'],
+                    'observed':event['timestamp'],'revision':self.revision,
+                    'traded':tuple(self.traded),
+                    'quotes':{g['name']:(g['stock'],g['buyPrice']) for g in event['commodities'] if g['name'] not in self.traded}}
+
+
 class StationQueue:
     """Disk writes and network on workers, separate token-bound station queue."""
     def __init__(self,path,send=None,events=EVENTS,snapshots=("StationMarket",)):

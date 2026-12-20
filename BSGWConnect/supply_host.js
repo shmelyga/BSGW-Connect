@@ -54,7 +54,7 @@ function calculate(input){
   if(input.allocatedPlan)return {plan:input.allocatedPlan,trips:S.cargoTrips(input.allocatedPlan,input.capacity),stock:null};
   var rows=input.need||[],stock=input.stock?S.cooperativeStock(input.rows||[],input.own||{},input.pilots||[],true):null;
   if(stock)rows=stock.purchaseRows;
-  var plan=S.procurement(rows,input.results||{},{policy:'v31',mode:input.mode||'stops',locks:input.locks||{},maxStations:1000});
+  var plan=S.procurement(rows,input.results||{},{policy:'v31',reference:input.reference,currentMarketId:input.currentMarketId,mode:input.mode||'stops',locks:input.locks||{},maxStations:1000});
   var presentation=presentationModule.exports.stationRows({results:input.results||{},locks:input.locks||{},alternatives:true},rows,plan);
   return {plan:plan,trips:S.cargoTrips(plan,input.capacity),stock:stock,presentation:presentation};
 }
