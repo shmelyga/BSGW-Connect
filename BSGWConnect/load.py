@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+import re
 import tkinter as tk
 import queue
 import json
@@ -25,11 +26,23 @@ from .overlay import OverlayData, OverlayWindow, target_key, fetch_connect_targe
 from .station_client import StationQueue, StationTracker, from_capi, from_market_file
 from .carrier_client import CarrierQueue,CarrierTracker,market_packet
 from .carrier_backfill import CarrierBackfill
-from .overlay import connect_request
+from .overlay import connect_request, parse_hotkey
 from .updater import ManualUpdateChecker, DOWNLOAD_PAGE
+from .powerplay_lane import Lane, bound_key
+from .planetary import Navigator
+from uuid import uuid4
+
+_planet = _nav_dialog = None
 
 
-VERSION = "0.1.1-alpha.25"
+VERSION = "0.1.1-alpha.30"
+_PP_SHARE = "BSGWConnectPowerPlaySharing"
+_PP_INSTALL = "BSGWConnectPowerPlayInstallation"
+_PP_OWNER = "BSGWConnectPowerPlayKeyDigest"
+_pp_lane = None
+_module_window = None
+_pp_window = None
+
 _carrier_queue=None
 _carrier_tracker=CarrierTracker()
 _carrier_var=None
@@ -40,6 +53,12 @@ _SOURCE = "BSGWConnectOverlaySource"
 _SYNC = "BSGWConnectSharedTarget"
 _SHARE = "BSGWConnectShareCargo"
 _PRESENCE = "BSGWConnectSharePresence"
+_NAVIGATION = "BSGWConnectShareNavigation"
+_navigation_busy=False
+_navigation_due=0
+_navigation_previous=None
+_navigation_sent=None
+_navigation_results=queue.Queue()
 _presence_busy = False
 _presence_due = 0
 _presence_previous = None
@@ -71,6 +90,7 @@ _status_label = None
 _station_queue = None
 _station_tracker = StationTracker()
 _station_var = None
+_sharing = None
 _market_file_var = None
 _STATIONS = "BSGWConnectStationMarketsEnabled"
 _MARKET_FILE = "BSGWConnectMarketFile"
@@ -176,11 +196,48 @@ def _presence_tick(token):
     threading.Thread(target=worker,daemon=True,name="BSGW connection heartbeat").start()
 
 
+def _navigation_tick(token):
+    # Event-driven scalar frames share the existing tick; no new heartbeat/timer.
+    global _navigation_busy,_navigation_due,_navigation_previous,_navigation_sent
+    enabled=bool(config.get_int(_NAVIGATION)) and bool(token) and _live_seen and not _module_paused()
+    try:
+        while True:
+            used,signature,sharing,ok=_navigation_results.get_nowait();_navigation_busy=False
+            if ok:
+                if sharing:_navigation_previous=used;_navigation_sent=(used,signature)
+                elif _navigation_previous==used:_navigation_previous=None;_navigation_sent=None
+            if used!=token or sharing!=enabled:_navigation_due=0
+    except queue.Empty:pass
+    if _navigation_busy or time.monotonic()<_navigation_due:return
+    if _navigation_previous and (_navigation_previous!=token or not enabled):
+        used=_navigation_previous;frame={'sharing':False,'shipId':0,'observedAt':0,'fields':{}};signature='clear'
+    elif enabled:
+        frame=_overlay_data.navigation_snapshot() if _overlay_data else None
+        if not frame:return
+        signature=json.dumps(frame,sort_keys=True,separators=(',',':'));used=token
+        if _navigation_sent==(used,signature):return
+    else:return
+    if frame['sharing']:_navigation_previous=used # withdraw even if acknowledgement is lost
+    _navigation_busy=True;_navigation_due=time.monotonic()+30
+    def worker():
+        try:
+            result=connect_request(used,'navigation',frame);ok=isinstance(result,dict) and result.get('ok') is True
+        except Exception as e:ok=not frame['sharing'] and getattr(e,'code',None) in (401,403)
+        _navigation_results.put((used,signature,frame['sharing'],ok))
+    threading.Thread(target=worker,daemon=True,name='BSGW own ship observations').start()
+
+
 def _sync_tick():
     # Tk thread owns configuration and widget changes. Network workers return results.
     global _sync_state,_sync_token,_sync_busy,_sync_command,_sync_sent,_sync_due,_sync_generation,_sync_status,_sync_timer
     token=config.get_str(_TOKEN) or ""
+    if _planet and _planet.owner and _pp_lane:
+        # Only read the already authenticated reply. No navigation upload or extra poll.
+        if (token and _pp_lane.enabled and not _pp_lane.paused and _pp_lane.consent_token==token
+                and getattr(_pp_lane,"cmdr",None)==_planet.cmdr):
+            _planet.operation(_pp_lane.operation)
     _presence_tick(token)
+    _navigation_tick(token)
     global _carrier_due
     if _carrier_queue is not None and _carrier_queue.enabled and not _module_paused() and time.time()>=_carrier_due:
         _carrier_due=time.time()+30
@@ -293,6 +350,11 @@ def plugin_app(parent):
     global _overlay_window,_sync_parent,_sync_timer
     if _overlay_data is not None:
         _overlay_window = OverlayWindow(parent.winfo_toplevel(), _overlay_data)
+        _overlay_window.navigator=_planet
+        _overlay_window.nav_edit=lambda: _open_navigation(parent)
+        _overlay_window.nav_cancel=lambda: _cancel_navigation(parent)
+        _overlay_window.rhino_ready=lambda: bool(_pp_lane and _pp_lane.surface_available())
+        _overlay_window.rhino_mark=lambda: _mark(parent)
         _overlay_window.collapsed=bool(config.get_int(HUD_COLLAPSED))
         _configure_overlay()
         _overlay_window.start()
@@ -301,10 +363,202 @@ def plugin_app(parent):
     # EDMC themes the classic Tk widgets returned by plugin_app automatically.
     # myNotebook widgets are intended for the light preferences notebook.
     frame = tk.Frame(parent)
-    tk.Button(frame, text="BSGW Connect", command=lambda: _open_control(parent.winfo_toplevel())).grid(row=0, column=0, sticky="w", padx=4, pady=2)
+    tk.Button(frame, text="BSGW Connect", command=lambda: _open_modules(parent.winfo_toplevel())).grid(row=0, column=0, sticky="w", padx=4, pady=2)
     tk.Label(frame, text="v" + VERSION).grid(row=0, column=1, sticky="w", padx=(2, 4), pady=2)
     _main_update_button(frame)
+    from .modules import apply_fonts
+    apply_fonts(frame)
     return frame
+
+
+def _powerplay_status():
+    if _pp_lane is None:
+        return _label("PowerPlay недоступен. Проверьте диагностику EDMC.", "PowerPlay unavailable. Check EDMC diagnostics.")
+    state = _pp_lane.journal.snapshot()
+    details = _pp_lane.diagnostics()
+    consent = {"withdrawal_pending": "Ожидает отзыва", "confirmed": "Подтверждено",
+               "confirmation_pending": "Ожидает подтверждения", "disabled": "Выключено"}[details["consent"]]
+    return ("Очередь PowerPlay: " + str(state["queued"]) + " · " + state["status"] +
+            "\nСогласие: " + consent +
+            ("\nШрифт модулей: " + getattr(_module_window,"_bsgw_module_font_family", "—") if _module_window else "") +
+            ("\nОперация: " + (details["operation"].get("label") or details["operation"].get("toolId", "—")) if details.get("operation") else "") +
+            ("\nДля завершения отзыва нужен прежний ключ" if details["withdrawalsNeedPreviousKey"] else "") +
+            ("\n" + details["error"] if details["error"] else ""))
+
+
+
+
+def _powerplay_allowed(token):
+    return bool(token and config.get_int(_PP_SHARE) and config.get_str(_PP_OWNER) == bound_key(token))
+
+
+class _SharingDraft:
+    """EDMC settings remain local until Apply. Only explicit choices can add a scope."""
+
+    def __init__(self, token, depots, stations):
+        self.token, self.depots, self.stations = token, depots, stations
+        self.power = tk.IntVar(value=int(_powerplay_allowed(token.get().strip())))
+        self.all = tk.IntVar(value=0)
+        self.flags = (depots, stations, self.power)
+        self.owner = bound_key(token.get().strip())
+        self.saved_choice = self.power.get()
+        self.token.trace_add("write", self.key_changed)
+        for flag in self.flags:
+            flag.trace_add("write", self.sync)
+        self.sync()
+
+    def sync(self, *args):
+        self.all.set(int(all(flag.get() for flag in self.flags)))
+
+    def key_changed(self, *args):
+        token = self.token.get().strip()
+        owner = bound_key(token)
+        if owner != self.owner:
+            # Undoing a typo must not revoke the current owner's pending choice.
+            saved = bound_key(config.get_str(_TOKEN) or "")
+            if self.owner == saved:
+                self.saved_choice = self.power.get()
+            self.owner = owner
+            self.power.set(self.saved_choice if owner == saved else 0)
+
+    def toggle(self):
+        value = self.all.get()
+        if value and (_pp_lane is None or not self.token.get().strip()):
+            self.sync()
+            return
+        for flag in self.flags:
+            flag.set(value)
+
+    def clear(self):
+        for flag in self.flags:
+            flag.set(0)
+
+    def summary(self):
+        count = sum(bool(flag.get()) for flag in self.flags)
+        state = (_label("Выключено", "Off") if not count else
+                 _label("Выбрано всё", "All selected") if count == 3 else
+                 _label("Частично", "Partial") + f" ({count}/3)")
+        if not self.token.get().strip():
+            return state + _label(" · Для PowerPlay сначала введите ключ", " · Enter a key first for PowerPlay")
+        if _pp_lane is None:
+            return state + _label(" · PowerPlay недоступен", " · PowerPlay unavailable")
+        if self.token.get().strip() != (config.get_str(_TOKEN) or ""):
+            return state + _label(" · Новый ключ ещё не применён", " · New key not applied yet")
+        if _module_paused():
+            return state + _label(" · Передача на паузе", " · Uploads paused")
+        status = _pp_lane.diagnostics()["consent"]
+        if status == "withdrawal_pending":
+            return state + _label(" · Ожидается отзыв PowerPlay", " · PowerPlay withdrawal pending")
+        queues = [q.snapshot()["status"] for q in (_queue, _station_queue, _pp_lane.journal) if q]
+        if "unauthorized" in queues:
+            return state + _label(" · Сервер отклонил ключ", " · Server rejected the key")
+        if "network_error" in queues:
+            return state + _label(" · Ошибка сети, будет повтор", " · Network error, will retry")
+        if status == "confirmation_pending":
+            return state + _label(" · Ожидается ответ PowerPlay", " · PowerPlay confirmation pending")
+        if status == "confirmed":
+            return state + _label(" · Сервер подтвердил согласие PowerPlay", " · PowerPlay consent confirmed")
+        if "accepted" in queues:
+            return state + _label(" · Сервер принял событие", " · Event accepted by server")
+        if "sending" in queues or "queued" in queues:
+            return state + _label(" · Есть события в очереди", " · Events queued")
+        return state + _label(" · Ожидание событий" if "ready" in queues else " · Передача выключена",
+                              " · Waiting for events" if "ready" in queues else " · Uploads off")
+
+
+def _configure_powerplay():
+    if _pp_lane is None:
+        return
+    token = config.get_str(_TOKEN) or ""
+    enabled = _powerplay_allowed(token)
+    _pp_lane.configure(enabled, token, paused=_module_paused())
+    try:
+        from monitor import monitor
+        state=monitor.state
+        _pp_lane.source_hint(monitor.logfile,monitor.is_live_galaxy(),state.get('GameVersion'),state.get('GameBuild'),state.get('SystemAddress'),state.get('MarketID'))
+    except (ImportError,AttributeError,TypeError):pass
+
+
+def _set_powerplay(enabled):
+    token = config.get_str(_TOKEN) or ""
+    if enabled and token and _pp_lane is not None:
+        config.set(_PP_INSTALL, _pp_lane.installation)
+    config.set(_PP_SHARE, int(bool(enabled and token)))
+    config.set(_PP_OWNER, bound_key(token) if enabled and token else "")
+    _configure_powerplay()
+
+
+def _open_powerplay(parent):
+    global _pp_window
+    from .modules import powerplay_settings
+    if _pp_window is not None and _pp_window.winfo_exists():
+        _pp_window.deiconify()
+        _pp_window.lift()
+        return _pp_window
+    owner = config.get_str(_TOKEN) or ""
+    def change(enabled):
+        if owner == (config.get_str(_TOKEN) or "") and (not enabled or (owner and _pp_lane is not None)):
+            _set_powerplay(enabled)
+            if _sharing is not None:
+                _sharing.saved_choice = int(_powerplay_allowed(owner))
+                if _sharing.token.get().strip() == owner:
+                    _sharing.power.set(_sharing.saved_choice)
+    _pp_window = powerplay_settings(parent, _powerplay_allowed(owner), change,
+                                     _powerplay_status, bool(config.get_int(_ENGLISH)),lambda:_mark(parent),
+                                     available=bool(owner and _pp_lane is not None))
+    return _pp_window
+
+
+def _bind_navigation_owner(cmdr, token):
+    global _nav_dialog
+    previous = _planet.owner
+    _planet.bind(cmdr,token)
+    if previous != _planet.owner:
+        if _overlay_window:
+            _overlay_window.show_supply=False
+            _overlay_window.drawn=None
+        if _nav_dialog is not None:
+            try:
+                if _nav_dialog.winfo_exists():
+                    _nav_dialog.destroy()
+            except tk.TclError:
+                pass  # The EDMC root may already have been destroyed at shutdown.
+            _nav_dialog=None
+
+
+def _open_navigation(parent):
+    global _nav_dialog
+    from .modules import navigation_dialog
+    if _nav_dialog is not None and _nav_dialog.winfo_exists():
+        _nav_dialog.deiconify()
+        _nav_dialog.lift()
+        return _nav_dialog
+    _nav_dialog=navigation_dialog(parent,_planet,_overlay_window)
+    return _nav_dialog
+
+
+def _cancel_navigation(parent):
+    from tkinter import messagebox
+    if _planet and _planet.goal:
+        try:
+            _planet.select(None)
+        except (ValueError,OSError) as exc:
+            messagebox.showwarning("Навигация",str(exc),parent=parent)
+
+
+def _open_modules(parent):
+    global _module_window
+    from .modules import launcher
+    if _module_window is not None and _module_window.winfo_exists():
+        _module_window.deiconify()
+        _module_window.lift()
+        return _module_window
+    _module_window = launcher(parent, {"navigation": lambda: _open_navigation(parent),
+                                      "colonization": lambda: _open_control(parent),
+                                      "powerplay": lambda: _open_powerplay(parent),
+                                      "diagnostics": lambda: _open_control(parent, "diagnostics")},
+                              VERSION, bool(config.get_int(_ENGLISH)))
+    return _module_window
 
 
 def _open_control(parent,section="supply"):
@@ -330,6 +584,7 @@ def _open_control(parent,section="supply"):
     enabled = tk.BooleanVar(window,value=bool(config.get_int(_OVERLAY)))
     shared = tk.BooleanVar(window,value=bool(config.get_int(_SYNC)))
     share_cargo = tk.BooleanVar(window,value=bool(config.get_int(_SHARE)))
+    share_navigation=tk.BooleanVar(window,value=bool(config.get_int(_NAVIGATION)))
     presence = tk.BooleanVar(window,value=bool(config.get_int(_PRESENCE)))
     advanced = tk.BooleanVar(window,value=False)
     system = tk.StringVar(window,value=_overlay_option("system"))
@@ -584,10 +839,15 @@ def _open_control(parent,section="supply"):
     ttk.Checkbutton(frame,text=_label("Показывать статус связи участникам и эскадре","Share connection status with participants and squadron"),
                     variable=presence,command=presence_changed).grid(row=8,column=0,sticky="w")
     consent.configure(state="normal" if shared.get() else "disabled")
-    hud_actions=ttk.Frame(frame);hud_actions.grid(row=9,column=0,sticky="w",pady=(5,0))
+    def navigation_changed():
+        global _navigation_due
+        config.set(_NAVIGATION,int(share_navigation.get()));_navigation_due=0
+        if _overlay_data and not share_navigation.get():_overlay_data.observe_navigation(None,None,None,False)
+    ttk.Checkbutton(frame,text=_label('Передавать мне параметры корабля для маршрутов (топливо, FSD, масса)','Share own route parameters (fuel, FSD, mass)'),variable=share_navigation,command=navigation_changed).grid(row=9,column=0,sticky='w')
+    hud_actions=ttk.Frame(frame);hud_actions.grid(row=10,column=0,sticky="w",pady=(5,0))
     ttk.Button(hud_actions,text=_label("Открыть снабжение на сайте","Open supply website"),command=lambda:webbrowser.open("https://bsgw-75.ru/#my-colonization")).pack(side="left")
     ttk.Button(hud_actions,text="Настройки HUD",command=lambda:control.select("hud")).pack(side="left",padx=6)
-    ttk.Label(frame,textvariable=message,wraplength=420).grid(row=10,column=0,sticky="w",pady=4)
+    ttk.Label(frame,textvariable=message,wraplength=420).grid(row=11,column=0,sticky="w",pady=4)
     status=ttk.Label(control.diagnostics,wraplength=390)
     status.grid(row=0,column=0,sticky="w")
     membership=ttk.Frame(frame)
@@ -660,7 +920,7 @@ def _label(ru, en):
 
 
 def plugin_start3(plugin_dir):
-    global _queue, _overlay_data, _station_queue, _updater,_carrier_queue,_hud_data,_carrier_backfill
+    global _queue, _overlay_data, _station_queue, _updater,_carrier_queue,_hud_data,_carrier_backfill,_pp_lane
     _updater = ManualUpdateChecker(VERSION)
     _overlay_data = OverlayData()
     _hud_data = HudData(_overlay_data)
@@ -670,6 +930,8 @@ def plugin_start3(plugin_dir):
     local_appdata = os.environ.get("LOCALAPPDATA", "")
     folder = (Path(local_appdata) / "EDMarketConnector" / "BSGWConnect"
               if local_appdata else Path(plugin_dir))
+    global _planet
+    _planet=Navigator(folder)
     _carrier_backfill=CarrierBackfill(folder / "carrier-journal-cache.json")
     _carrier_queue=CarrierQueue(folder / "pending-carriers.json")
     _carrier_queue.configure(bool(config.get_int(_CARRIERS)),config.get_str(_TOKEN) or "",paused=_module_paused())
@@ -677,14 +939,31 @@ def plugin_start3(plugin_dir):
     _station_queue.configure(bool(config.get_int(_STATIONS)), config.get_str(_TOKEN) or "", paused=_module_paused())
     _queue = JournalQueue(folder / "pending-journal.json")
     _queue.configure(enabled=bool(config.get_int(_ENABLED)), token=config.get_str(_TOKEN) or "", paused=_module_paused())
+    installation = config.get_str(_PP_INSTALL) or uuid4().hex
+    try:
+        _pp_lane = Lane(folder / "pending-powerplay.json", installation,source_required=True)
+        _configure_powerplay()
+    except OSError:
+        _pp_lane = None
     return "BSGW Connect"
 
 
 def plugin_stop():
-    global _queue, _overlay_window, _overlay_data, _station_queue, _CONTROL, _updater,_sync_parent,_sync_timer,_sync_generation,_sync_state,_sync_command,_sync_sent,_live_seen
+    global _queue, _overlay_window, _overlay_data, _station_queue, _CONTROL, _updater,_sync_parent,_sync_timer,_sync_generation,_sync_state,_sync_command,_sync_sent,_live_seen,_pp_lane,_module_window,_pp_window
+    for window in (_module_window, _pp_window):
+        if window is not None:
+            try:
+                window.destroy()
+            except tk.TclError:
+                pass
+    _module_window = _pp_window = None
+    if _pp_lane is not None:
+        _pp_lane.stop()
+        _pp_lane = None
     _sync_generation+=1
     _sync_state=_sync_command=_sync_sent=None
     _live_seen=False
+    if _planet:_bind_navigation_owner(None,"")
     if _sync_parent is not None and _sync_timer is not None:
         try:
             _sync_parent.after_cancel(_sync_timer)
@@ -718,7 +997,7 @@ def plugin_stop():
 
 
 def plugin_prefs(parent, cmdr, is_beta):
-    global _enabled_var, _english_var, _token_var, _status_label, _station_var, _market_file_var, _module_var,_carrier_var
+    global _sharing, _enabled_var, _english_var, _token_var, _status_label, _station_var, _market_file_var, _module_var,_carrier_var
     frame = nb.Frame(parent)
     if _overlay_window is not None:
         _overlay_window.register_settings(frame)
@@ -747,17 +1026,17 @@ def plugin_prefs(parent, cmdr, is_beta):
     modules = (
         ("colony", _label("Колонизация", "Colonisation"), _label("Стройки · снабжение · HUD", "Depots · supply · HUD")),
         ("bgs", _label("БГС", "BGS"), _label("В разработке", "Coming later")),
-        ("power", "PowerPlay", _label("В разработке", "Coming later")),
+        ("power", "PowerPlay", _label("Наблюдения · передача", "Observations · sharing")),
         ("explore", _label("Исследования", "Exploration"), _label("В разработке", "Coming later")),
     )
     for index, (name, title, desc) in enumerate(modules):
         tile = _plain_frame(home)
         tile.grid(row=index // 2, column=index % 2, sticky="nsew", padx=4, pady=4)
-        nb.Button(tile, text=title, width=24, command=lambda n=name: show(n)).pack(fill="x")
+        nb.Button(tile, text=title, width=24, command=lambda n=name: show("data" if n=="power" else n)).pack(fill="x")
         nb.Label(tile, text=desc).pack(anchor="w", padx=4)
         if name == "colony":
-            nb.Checkbutton(tile, text=_label("Модуль включён", "Module enabled"), variable=_module_var).pack(anchor="w")
-        else:
+            nb.Checkbutton(tile, text=_label("Работа Connect", "Connect active"), variable=_module_var).pack(anchor="w")
+        elif name != "power":
             nb.Checkbutton(tile, text=_label("Выключен", "Disabled"), state="disabled").pack(anchor="w")
             back(pages[name], title)
             nb.Label(pages[name], text=_label("Модуль ещё не подключён.", "Module not implemented yet.")).grid(row=1, column=0, sticky="w", padx=8)
@@ -765,17 +1044,62 @@ def plugin_prefs(parent, cmdr, is_beta):
     for row,name,title in ((4,"data",_label("Передача данных","Data sharing")),(5,"updates",_label("Обновления","Updates")),(6,"diagnostics",_label("Диагностика","Diagnostics"))):
         nb.Button(home,text=title,command=lambda n=name:show(n)).grid(row=row,column=0,columnspan=2,sticky="ew",padx=4,pady=2)
         back(pages[name],title)
-    nb.Label(home, text=_label("Изменения применяются при сохранении настроек EDMC.", "Changes apply when EDMC settings are saved."), wraplength=420).grid(row=3, column=0, columnspan=2, sticky="w", padx=8)
+    _station_var = tk.IntVar(value=int(bool(config.get_int(_STATIONS))))
+    _sharing = _SharingDraft(_token_var, _enabled_var, _station_var)
+    draft = _sharing
+    controls = _plain_frame(home)
+    controls.grid(row=3, column=0, columnspan=2, sticky="ew", padx=4)
+    master = nb.Checkbutton(controls, text=_label("Передавать игровые данные в BSGW CIC","Share game data with BSGW CIC"),
+                            variable=draft.all, command=draft.toggle)
+    master.pack(side="left")
+    nb.Button(controls, text=_label("Снять выбор", "Clear selection"), command=draft.clear).pack(side="right")
+    scope_label=nb.Label(home,text="",wraplength=415,justify="left")
+    scope_label.grid(row=7,column=0,columnspan=2,sticky="w",padx=4)
+    scope = _label("Стройки, сдачи, посещения, рынки и PowerPlay (включая ранг, грузы, операции и приватные координаты добычи Rhino). Остальные согласия отдельно.",
+                   "Depots, deliveries, visits, markets and PowerPlay (including rank, cargo, operations and private Rhino mining coordinates). Other consents are separate.")
+    def sync_sharing(*args):
+        ready = bool(draft.token.get().strip()) and _pp_lane is not None
+        master.configure(state="normal" if ready or all(v.get() for v in draft.flags) else "disabled")
+        scope_label.configure(text=draft.summary()+"\n"+scope)
+    def refresh_sharing():
+        nonlocal timer
+        if home.winfo_ismapped():
+            sync_sharing()
+        timer = home.after(1500, refresh_sharing)
+    for flag in (*draft.flags, _token_var):
+        flag.trace_add("write",sync_sharing)
+    sync_sharing()
+    timer = home.after(1500, refresh_sharing)
+    def close_sharing(event):
+        global _sharing
+        if event.widget is home:
+            home.after_cancel(timer)
+            if _sharing is draft:
+                _sharing = None
+    home.bind("<Destroy>", close_sharing, add="+")
+    def save_connect():
+        if prefs_changed(cmdr,is_beta) is False:
+            note=_label('Проверьте формат ключа и сочетания клавиш. Изменения не сохранены.',
+                        'Check key format and shortcuts. No changes were saved.')
+        else:
+            note=_label('Настройки Connect применены.','Connect settings applied.')
+            sync_sharing()
+            if not config.get_str(_TOKEN):note+=_label(' Ключ не задан.',' No key set.')
+        save_message.set(note)
+    save_message=tk.StringVar(value=_label('Общая кнопка OK в EDMC также применяет настройки.','EDMC OK also applies settings.'))
+    for page,row in ((home,8),(general,10),(pages['data'],13)):
+        nb.Button(page,text=_label('Применить Connect','Apply Connect'),command=save_connect).grid(row=row,column=0,columnspan=2,sticky='ew',padx=4)
+        nb.Label(page,textvariable=save_message,wraplength=410).grid(row=row+1,column=0,columnspan=2,sticky='w',padx=4)
     home.columnconfigure(0, weight=1)
     home.columnconfigure(1, weight=1)
     back(general, _label("Подключение", "Connection"))
     back(colony, _label("Колонизация", "Colonisation"))
     back(hud, _label("Отображение HUD", "HUD display"), "colony")
-    nb.Checkbutton(pages['data'],text=_label('Синхронизация ФК и экспериментального товарного банка','Carrier and experimental bank sync'),variable=_carrier_var).grid(row=60,column=0,columnspan=2,sticky='w',padx=8)
-    nb.Label(pages['data'],text=_label('Только данные ФК и изменения товаров; без токенов Frontier и полных журналов.','Carrier data and commodity changes only; no Frontier tokens or complete journals.'),wraplength=460).grid(row=61,column=0,columnspan=2,sticky='w',padx=8)
+    nb.Checkbutton(pages['data'],text=_label('Синхронизация ФК и экспериментального товарного банка','Carrier and experimental bank sync'),variable=_carrier_var).grid(row=11,column=0,columnspan=2,sticky='w',padx=8)
+    nb.Label(pages['data'],text=_label('Только данные ФК и изменения товаров; без токенов Frontier и полных журналов.','Carrier data and commodity changes only; no Frontier tokens or complete journals.'),wraplength=460).grid(row=12,column=0,columnspan=2,sticky='w',padx=8)
     back(keys, _label("Управление HUD", "HUD controls"), "colony")
-    nb.Checkbutton(colony, text=_label("Модуль включён", "Module enabled"), variable=_module_var).grid(row=1, column=0, columnspan=2, sticky="w", padx=8)
-    nb.Label(colony, text=_label("Пауза сохраняет очередь и согласия на передачу.", "Pausing preserves queues and upload consents."), wraplength=420).grid(row=2, column=0, columnspan=2, sticky="w", padx=8)
+    nb.Checkbutton(colony, text=_label("Работа Connect", "Connect active"), variable=_module_var).grid(row=1, column=0, columnspan=2, sticky="w", padx=8)
+    nb.Label(colony, text=_label("Снимите галочку для общей паузы. Очереди и согласия сохранятся.", "Pausing preserves queues and upload consents."), wraplength=420).grid(row=2, column=0, columnspan=2, sticky="w", padx=8)
     nb.Label(general, text=_label("Личный ключ из кабинета (bsgw-75.ru/account.html):",
                                 "Personal key from account (bsgw-75.ru/account.html):"))\
         .grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(8, 2))
@@ -799,7 +1123,26 @@ def plugin_prefs(parent, cmdr, is_beta):
     nb.Checkbutton(pages["data"], text=_label("Отправлять стройки и сдачи в BSGW CIC",
                                      "Upload depots and contributions to BSGW CIC"),
                    variable=_enabled_var).grid(row=3, column=0, columnspan=2, sticky="w", padx=8)
-    _station_var = tk.IntVar(value=int(bool(config.get_int(_STATIONS))))
+    power_choice = nb.Checkbutton(pages["data"], text=_label("Наблюдения PowerPlay", "PowerPlay observations"),
+                                  variable=draft.power)
+    power_choice.grid(row=8,column=0,columnspan=2,sticky="w",padx=8)
+    def update_choice(*args):
+        available = _pp_lane is not None and bool(draft.token.get().strip())
+        power_choice.configure(state="normal" if available or draft.power.get() else "disabled")
+    for flag in (draft.token, draft.power):
+        flag.trace_add("write", update_choice)
+    update_choice()
+    nb.Label(pages["data"], text=_label("Отключение очищает неотправленные события категории. Для перерыва выберите паузу.",
+        "Opting out clears unsent events for that category. Pause instead for a temporary stop."),
+        wraplength=415,justify="left").grid(row=10,column=0,columnspan=2,sticky="w",padx=8)
+    nb.Label(pages["data"], text=_label(
+        "PowerPlay включает ранг, мериты, торговлю, партии, бой, добычу и частные координаты Rhino. Прежняя история сохраняется. Публикация отметки требует подтверждения.",
+        "PowerPlay includes rank, merits, trade, cargo, combat, mining and private Rhino coordinates. History is retained. Publishing a mark requires confirmation."),
+        wraplength=415,justify="left").grid(row=9,column=0,columnspan=2,sticky="w",padx=8)
+    def changed(*args):
+        save_message.set(_label("Есть несохранённые изменения.","Unsaved changes."))
+    for flag in (_token_var,*draft.flags,_module_var,_carrier_var,_english_var):
+        flag.trace_add("write",changed)
     _market_file_var = tk.StringVar(value=_market_file())
     nb.Checkbutton(pages["data"], text=_label("Передавать посещения и рынки в BSGW CIC",
                                      "Upload station visits and markets to BSGW CIC"),
@@ -848,6 +1191,8 @@ def plugin_prefs(parent, cmdr, is_beta):
     for page in (general, colony, hud, keys, pages["data"], pages["updates"], pages["diagnostics"]):
         page.columnconfigure(0, weight=1)
     show("home")
+    from .modules import apply_fonts
+    apply_fonts(frame)
     return frame
 
 
@@ -990,6 +1335,7 @@ def _status_text():
             pair = codes.get(hud.last_game_status, (hud.last_game_status, hud.last_game_status))
             text += _label("\nПоследнее состояние в игре: ", "\nLast in-game state: ") + _label(*pair)
         if hud:
+            text += _label("\nШрифт HUD: ", "\nHUD font: ") + getattr(getattr(hud,"hud_view",None),"family","—")
             text += _label("\nЦиклы HUD: ", "\nHUD ticks: ") + str(hud.ticks)
             if hud.game and hud.game.last_game_probe:
                 text += " · " + hud.game.last_game_probe
@@ -997,6 +1343,8 @@ def _status_text():
             text += "\n" + hud.last_error
         if hud and hud.last_warning:
             text += "\n" + hud.last_warning
+    if _pp_lane is not None:
+        text += "\n" + _powerplay_status()
     return "BSGW Connect "+VERSION+"\n"+text+(_label("\nСкладская очередь ФК: ","\nCarrier queue: ")+str(_carrier_queue.snapshot()["queued"]) if _carrier_queue else "")
 
 
@@ -1007,19 +1355,37 @@ def _refresh_status():
 def prefs_changed(cmdr, is_beta):
     if _enabled_var is None or _english_var is None or _token_var is None:
         return
+    new_token=_token_var.get().strip()
+    if new_token and new_token!=(config.get_str(_TOKEN) or "") and not re.fullmatch(r"bsgwc_[A-Za-z0-9_-]{40,100}",new_token):
+        return False
+    if _overlay_vars:
+        keys=[_overlay_vars[k].get().strip() for k in ("interact","collapse","prev","next")]
+        bindings=[parse_hotkey(key) for key in keys if key.lower() not in ("","off","none","нет")]
+        if None in bindings or len(set(bindings))!=len(bindings):return False
+    if _sharing is not None and _sharing.power.get():
+        if not new_token or bound_key(new_token) != _sharing.owner:
+            return False
+        if _pp_lane is None and not _powerplay_allowed(new_token):
+            return False
     carrier_was_paused=_module_paused()
     carrier_was_enabled=bool(config.get_int(_CARRIERS))
     if _module_var is not None:
         config.set(_PAUSED, int(not bool(_module_var.get())))
     config.set(_ENABLED, int(bool(_enabled_var.get())))
     config.set(_ENGLISH, int(bool(_english_var.get())))
-    new_token=_token_var.get().strip()
     carrier_token_changed=new_token!=(config.get_str(_TOKEN) or "")
     if carrier_token_changed:
+        if _carrier_var is not None:_carrier_var.set(0)
         config.set(_PRESENCE,0)
         config.set(_SHARE,0)
         config.set(_CARRIERS,0)
+        config.set(_PP_SHARE,0)
+        config.set(_PP_OWNER,"")
+        config.set(_NAVIGATION,0)
+        if _overlay_data:_overlay_data.observe_navigation(None,None,None,False)
         _carrier_tracker.reset()
+    if _planet and (carrier_token_changed or _module_paused() or is_beta):
+        _bind_navigation_owner(None,"")
     config.set(_TOKEN,new_token)
     if _carrier_var is not None and new_token and not carrier_token_changed:
         config.set(_CARRIERS,int(bool(_carrier_var.get())))
@@ -1040,12 +1406,39 @@ def prefs_changed(cmdr, is_beta):
             value = _overlay_vars[key].get().strip()
             config.set(_OVERLAY + key, value or ("off" if key in ("interact", "collapse", "prev", "next") else ""))
         _configure_overlay()
+    if _sharing is not None:
+        _sharing.saved_choice = _sharing.power.get()
+    if _sharing is not None and (carrier_token_changed or bool(_sharing.power.get()) != _powerplay_allowed(new_token)):
+        _set_powerplay(bool(_sharing.power.get()))
+        if _pp_window is not None and _pp_window.winfo_exists():
+            _pp_window.destroy()
+    else:
+        _configure_powerplay()
     if _queue is not None:
         _queue.configure(enabled=bool(config.get_int(_ENABLED)), token=config.get_str(_TOKEN) or "", paused=_module_paused())
         _refresh_status()
 
 
 _carrier_backfill=None
+
+def _mark(parent):
+    from .modules import mark_dialog
+    mark_dialog(parent,_pp_lane)
+
+
+def dashboard_entry(cmdr,is_beta,entry):
+    if _planet and _planet.owner:
+        if is_beta or not _live_seen or cmdr!=_planet.cmdr or not isinstance(entry,dict):
+            _bind_navigation_owner(None,"")
+        else:
+            _planet.status(entry)
+    if _pp_lane and isinstance(entry,dict):
+        with _pp_lane.control:
+            if (not is_beta and _live_seen and cmdr and cmdr==getattr(_pp_lane,"cmdr",None)
+                    and _pp_lane.enabled and not _pp_lane.paused and _pp_lane.consent_token):
+                _pp_lane.tail.surface.status(entry)
+                _pp_lane.tail.landing.status(entry)
+
 
 def journal_entry(cmdr, is_beta, system, station, entry, state):
     global _live_seen
@@ -1061,6 +1454,26 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
         _live_seen=not is_beta and bool(monitor.is_live_galaxy()) and isinstance(entry,dict) and entry.get("event") not in ("Shutdown","ShutDown","Died","JoinACrew")
     except Exception:
         _live_seen=False
+    if _hud_data is not None and _hud_data.enabled:
+        _hud_data.local_market.observe(cmdr,_live_seen,is_beta,system,station,entry,state,
+                                       _market_file() if isinstance(entry,dict) and entry.get('event')=='Market' else None)
+    if _planet:
+        _bind_navigation_owner(cmdr if _live_seen else None,config.get_str(_TOKEN) or "")
+        if _planet.owner:
+            _planet.journal(entry,system,state)
+    if _pp_lane is not None:
+        try:
+            try:
+                from monitor import monitor
+                _pp_lane.commander(cmdr,is_beta)
+                _pp_lane.source_hint(monitor.logfile,not is_beta and monitor.is_live_galaxy(),
+                                     state.get('GameVersion'),state.get('GameBuild'),state.get('SystemAddress'),state.get('MarketID'))
+            except (ImportError,AttributeError,TypeError):pass
+            _pp_lane.journal_entry(entry, _live_seen, is_beta)
+        except (ValueError, TypeError, OSError):
+            _pp_lane.error = "Наблюдение PowerPlay не принято"
+    if _overlay_data is not None:
+        _overlay_data.observe_navigation(cmdr,entry,state,enabled=_live_seen and bool(config.get_int(_NAVIGATION)))
     if _station_queue is not None and _station_queue.enabled:
         try:
             from monitor import monitor

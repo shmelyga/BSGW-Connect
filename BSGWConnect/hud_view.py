@@ -16,7 +16,7 @@ def load_fonts():
     if os.name=='nt':
         import ctypes
         add=ctypes.windll.gdi32.AddFontResourceExW;add.argtypes=[ctypes.c_wchar_p,ctypes.c_uint,ctypes.c_void_p];add.restype=ctypes.c_int
-        for path in Path(__file__).with_name('assets').glob('lt-gram-*.ttf'):add(str(path),16,None)
+        for path in Path(__file__).with_name('assets').glob('Montserrat-*.ttf'):add(str(path),16,None)
     _FONT_LOADED=True
 
 def px(value):
@@ -24,12 +24,12 @@ def px(value):
     if type(value) not in (int,float) or not math.isfinite(value):raise ValueError('hud_pixel_value')
     return int(round(value))
 
-def font_family(parent,preference='lt-gram'):
+def font_family(parent,preference='montserrat'):
     # EDMC owns the Tcl interpreter. Never consult Tk's implicit default root,
     # nor eagerly resolve a named default font when a preferred family exists.
     available={name.casefold():name for name in tkfont.families(parent)}
     standard=('segoe ui','dejavu sans','arial','helvetica','fixed')
-    names=('lt gram',)+standard if preference=='lt-gram' else standard
+    names=('montserrat',)+standard if preference in ('montserrat','lt-gram') else standard
     return next((available[name] for name in names if name in available),'Arial')
 
 def fmt(value):
@@ -110,7 +110,7 @@ class HudView:
             self.owner.phase='font_create'
             try:self.fonts[key]=tkfont.Font(root=self.parent,family=self.family,size=-max(9,key[1]),weight='bold' if bold else 'normal')
             except tk.TclError:
-                if self.family!='LT Gram':raise
+                if self.family!='Montserrat':raise
                 self.original_failed=True;self.family=font_family(self.parent,'segoe-ui')
                 self.owner.note_warning('font_original_failed')
                 self.fonts[key]=tkfont.Font(root=self.parent,family=self.family,size=-max(9,key[1]),weight='bold' if bold else 'normal')
@@ -120,18 +120,18 @@ class HudView:
         preference=self.owner.font_preference
         if self.preference==preference and self.family:return
         self.fonts={};self.preference=preference;self.original_failed=False;self.owner.phase='font_load'
-        if preference=='lt-gram':
+        if preference=='montserrat':
             try:load_fonts()
             except (OSError,AttributeError):self.original_failed=True;self.owner.note_warning('font_load_unavailable')
         self.owner.phase='font_select'
         self.family=font_family(self.parent,'segoe-ui' if self.original_failed else preference)
-        if preference=='lt-gram' and not self.original_failed and self.family!='LT Gram':self.owner.note_warning('font_original_unavailable')
+        if preference=='montserrat' and not self.original_failed and self.family!='Montserrat':self.owner.note_warning('font_original_unavailable')
 
     def text(self,x,y,text,size=14,color=FG,bold=False,width=None,anchor='nw',action=None):
         font=self.font(size,bold);self.owner.phase='canvas_text'
         item=self.canvas.create_text(px(self.origin+x*self.scale),px(y*self.scale),text=str(text),font=font,fill=color,anchor=anchor,width=px(width*self.scale) if width else 0)
         if action:self.bind(item,action)
-        elif self.canvas is self.header:self.header.tag_bind(item,'<ButtonPress-1>',lambda event:self.owner.begin_geometry(event,'move'))
+        elif self.canvas is self.header:self._header_drag(item)
         box=self.canvas.bbox(item)
         return (box[3]-box[1])/self.scale if box else 0
 
@@ -142,7 +142,12 @@ class HudView:
     def bind(self,item,action):
         def click(event=None):
             if self.owner.interactive or self.owner.settings_mode:action()
-        self.canvas.tag_bind(item,'<Button-1>',click)
+        command=self.canvas.tag_bind(item,'<Button-1>',click)
+        if self.canvas is self.header:
+            self.header_commands.append(command)
+
+    def _header_drag(self,item):
+        self.header_commands.append(self.header.tag_bind(item,'<ButtonPress-1>',lambda event:self.owner.begin_geometry(event,'move')))
 
     def button(self,x,y,w,label,action,color=FG):
         item=self.rect(x,y,w,26,PANEL,LINE);self.bind(item,action);self.text(x+w/2,y+13,label,12,color,anchor='center',action=action)
@@ -182,6 +187,7 @@ class HudView:
         self.open_details=set();self.open_explanations=set();self.folded=set();self.last_key=None;self.last_dock=None
         self.actions={};self.controls={};self.native=[];self.editing=False;self.positions={};self.projected={}
         self.frame=tk.Frame(parent,bg=BG);self.frame.pack(fill='both',expand=True)
+        self.header_commands=[]
         self.header=tk.Canvas(self.frame,bg=BG,highlightthickness=0,bd=0,width=410,height=160);self.header.pack(side='top',fill='x')
         self.tools=tk.Frame(self.frame,bg=BG);self.tools.pack(side='top',fill='x')
         self.footer=tk.Canvas(self.frame,bg=BG,highlightthickness=0,bd=0,height=24);self.footer.pack(side='bottom',fill='x')
@@ -267,20 +273,116 @@ class HudView:
         buy=w-35;transit=buy-widths[2];need=transit-widths[1];name=need-widths[0]-4
         return {'buy':buy,'transit':transit,'need':need,'name':max(60,name),'stacked':name<100}
 
+    def _switch_navigation(self):
+        self.owner.show_supply=self.owner.nav_active
+        self.owner.drawn=None
+
+    def _compass(self,y,w,nav):
+        from .planetary import signed
+        course, bearing = nav.get('heading'),nav.get('bearing')
+        self.rect(10,y,w-20,48,PANEL,LINE)
+        if course is None and bearing is None:
+            self.text(w/2,y+24,'Нет направления',14,MUTED,anchor='center')
+            return
+        center=course if course is not None else 0
+        # A heading-relative 180° tape. With no heading use absolute north-up, no turn marker.
+        span=90 if course is not None else 180
+        factor=(w/2-20)/span
+        for deg in range(0,360,5 if span==90 else 10):
+            delta=signed(deg-center)
+            if abs(delta)>span:continue
+            x=w/2+factor*delta
+            major=deg%(45 if span==90 else 90)==0
+            h=13 if major else 8 if deg%15==0 else 4
+            self.rect(x,y+47-h,1,h,FG if major else MUTED)
+            if major and 27<x<w-27:
+                label={0:'N',90:'E',180:'S',270:'W'}.get(deg,str(deg))
+                self.text(x,y+19,label,14,FG,True,anchor='center')
+        self.rect(w/2-1,y+30,2,18,CYAN)
+        if course is not None and bearing is not None:
+            delta=nav['turn']
+            x=w/2+max(-span,min(span,delta))*factor
+            # Integer-only Tk coordinates, including scaled polygons.
+            if abs(delta)>span and abs(delta)!=180:
+                side=1 if delta>0 else -1
+                points=[x+7*side,y+8,x-5*side,y+2,x-5*side,y+14]
+            elif abs(delta)==180:
+                return
+            else:
+                points=[x-7,y+1,x+7,y+1,x,y+11]
+            self.canvas.create_polygon(*[px(p*self.scale) for p in points],fill=GOLD)
+
+    def _nav_header(self,nav,collapsed):
+        from .planetary import direction,distance_label
+        w=self.width
+        goal=nav['goal']
+        y=36
+        if not collapsed:
+            title=goal['name']
+            if goal['source']=='rhino' and title.startswith('Rhino · '):
+                from .overlay import label as mineral_name
+                title='Rhino · '+mineral_name(title[8:])
+            y+=self.text(10,y,title,16,GOLD,True,w-20)+2
+            y+=self.text(10,y,nav['location'],14,FG,False,w-20)+6
+        heading=nav.get('heading')
+        self.text(10,y,'Курс '+('—' if heading is None else f'{round(heading)%360:03d}°'),14,CYAN,True)
+        self.text(w-12,y,distance_label(nav.get('metres')),16,FG,True,anchor='ne')
+        y+=25
+        self._compass(y,w,nav)
+        y+=54
+        y+=self.text(10,y,direction(nav),14,GOLD if nav.get('reason') else FG,True,w-20)+6
+        if not collapsed:
+            if 'latitude' in nav and nav.get('metres') is None:
+                y+=self.text(10,y,'Радиус неизвестен',12,MUTED,False,w-20)+4
+            for label,point in ((nav.get('vehicle','Позиция'),nav),('Цель',goal)):
+                pair=(f"{point['latitude']:.6f}°, {point['longitude']:.6f}°" if 'latitude' in point else '—')
+                y+=self.text(10,y,label+'   '+pair,12,CYAN if point is nav else FG,False,w-20)+4
+            y+=4
+            half=(w-24)/2
+            self.button(10,y,half,'Сменить цель',self.owner.nav_edit)
+            self.button(14+half,y,half,'Отменить',self.owner.nav_cancel)
+            y+=30
+            self.button(10,y,w-20,'Снабжение',self._switch_navigation,CYAN)
+            y+=30
+        return y
+
     def _header(self,m,p,collapsed):
         self.canvas=self.header;self.origin=0;self.width=self.physical_width/self.scale;w=self.width
         self.header.delete('all')
-        background=self.rect(0,0,w,2000,BG)
-        self.header.tag_bind(background,'<ButtonPress-1>',lambda event:self.owner.begin_geometry(event,'move'))
-        self.image('emblem-44.png',10,7,22);self.text(38,11,'BSGW CONNECT' if w-max(12,32/self.scale)-139>=38+self.font(12,True).measure('BSGW CONNECT')/self.scale+5 else 'BSGW',12,GOLD,True)
+        # Canvas.delete does not release Python callbacks registered by tag_bind.
+        for command in self.header_commands:
+            self.header.deletecommand(command)
+        self.header_commands.clear()
+        self._header_drag(self.rect(0,0,w,2000,BG))
+        action,fold=getattr(self.owner,'hotkey_names',('F10','F9'))[:2]
+        def shortcut(value):
+            return '' if str(value).strip().lower() in ('','off','none','нет') else str(value).strip()
+        fold_label=('▾' if collapsed else '▴')+shortcut(fold)
+        action_label=shortcut(action)+('◆' if self.owner.interactive else '◇')
+        space=max(56,w-max(12,32/self.scale)-33-94)
+        def button_width(label):
+            return min(space/2,max(28,math.ceil(self.font(12).measure(label)/self.scale)+10))
+        fw=button_width(fold_label);aw=button_width(action_label)
+        brand_width=space+94-fw-aw-12-43
+        self.image('emblem-44.png',10,7,22)
+        if brand_width>self.font(12,True).measure('BSGW')/self.scale:
+            self.text(38,11,'BSGW CONNECT' if brand_width>=self.font(12,True).measure('BSGW CONNECT')/self.scale else 'BSGW',12,GOLD,True)
         status='● API' if p['legacy'] else '● Связь' if m and not m.get('offline') and m.get('packet',{}).get('accountId')!='local' else '● Локально' if m and m.get('packet',{}).get('accountId')=='local' else '● API!'
+        nav=getattr(self.owner,'nav_view',None)
+        active=getattr(self.owner,'nav_active',False)
+        if active:status='НАВ'
         # Keep the 32 device-pixel corner free of clickable controls.
         right=w-max(12,32/self.scale)
         # Keep the settings/F9/F10 controls even in a very narrow HUD.
         self.icon_button(right-27,5,'hud-settings.png',self.callbacks['settings']);right-=33
-        self.button(right-44,5,42,('▾' if collapsed else '▴')+'F9',self.callbacks['collapse']);right-=50
-        self.button(right-50,5,48,'F10'+('◆' if self.owner.interactive else '◇'),self.callbacks['interact'],GOLD if self.owner.interactive else MUTED);right-=56
+        for width,label,command,color in ((fw,fold_label,'collapse',FG),(aw,action_label,'interact',GOLD if self.owner.interactive else MUTED)):
+            if self.font(12).measure(label)/self.scale>width-4:
+                label=label[0] if command=='collapse' else label[-1]
+            self.button(right-width,5,width,label,self.callbacks[command],color)
+            right-=width+6
         if right>177:self.text(right-4,15,status if right>220 else '●',11,GOLD if m and m.get('offline') or p['legacy'] else CYAN,anchor='e')
+        if active:
+            return self._finish_header(self._nav_header(nav,collapsed),w,collapsed)
         y=34;self.image('construction-generic.png',10,y,22)
         title=display_site_name(m.get('siteName')) if m else 'Активная цель не выбрана'
         y+=max(22,self.text(40,y,title or 'Цель не подтверждена',16,FG,True,w-51))+1
@@ -332,12 +434,22 @@ class HudView:
                     bottom=max(bottom,y+offset+self.text(x,y+offset,value,18,color,True,cell-6))
             for i in range(1,4):self.rect(6+i*cell,y,1,bottom-y,LINE)
             y=bottom+3
+        if nav and not collapsed:
+            self.button(10,y,w-20,'К навигации',self._switch_navigation,CYAN)
+            y+=30
+        return self._finish_header(y,w,collapsed)
+
+    def _finish_header(self,y,w,collapsed):
+        if not collapsed and getattr(self.owner,"rhino_ready",lambda:False)():
+            self.button(10,y,w-20,"Отметить залежь",self.owner.rhino_mark,GOLD)
+            y+=28
         self.rect(0,y-1,w,1,LINE);self.header.configure(height=px(y*self.scale),width=px(self.physical_width));return px(y*self.scale)
 
     def _row_height(self,row,w,key,columns):
         name=self.text_height(row['name'],14,True,w-16 if columns['stacked'] else columns['name'])
         h=(name+26 if columns['stacked'] else max(22,name+4))+5
         if row.get('stock') is None and (self.model or {}).get('mode')!='direct':h+=14
+        if row.get('quote'):h+=self.text_height(row['quote'],12,False,w-20)+6
         if row.get('blocked'):h+=22
         people=row['people']
         if people or not row['peopleKnown']:
@@ -382,7 +494,7 @@ class HudView:
         right=w-9;lock_x=right-14;columns=self._columns(group,w);buy_x=columns['buy'];transit_x=columns['transit'];need_x=columns['need'];name_width=columns['name']
         self.text(8,y,'Товар',11,MUTED);self.text(need_x,y,'Ост.',11,MUTED,anchor='ne');self.text(transit_x,y,'Везут',11,MUTED,anchor='ne');self.text(buy_x,y,'Забрать' if (self.model or {}).get('mode')=='unload' else 'Купить',11,MUTED,anchor='ne');y+=20
         for row in group['goods']:
-            rowkey=(key,row['id']);color=MUTED if row['alternative'] or row.get('color')=='covered' else GREEN if row.get('color')=='unique' else GOLD
+            rowkey=(key,row['id']);color=MUTED if row['alternative'] or row.get('color')=='covered' else GOLD
             name_h=self.text_height(row['name'],14,True,w-16 if columns['stacked'] else name_width)
             height=name_h+26 if columns['stacked'] else max(22,name_h+4)
             self.rect(8,y-3,w-16,1,LINE)
@@ -391,7 +503,7 @@ class HudView:
             self.text(need_x,number_y,fmt(row['remaining']),14,MUTED if row['alternative'] else FG,anchor='ne')
             self.text(transit_x,number_y,('≥' if row['partial'] and row['transit'] else '')+fmt(row['transit']),14,MUTED if row['alternative'] else GREEN,anchor='ne')
             self.text(buy_x,number_y,fmt(row['buy']),14,color,True,anchor='ne',action=(lambda k=rowkey:self.explain(k)) if row.get('explanation') else None)
-            can_lock=(self.model or {}).get('mode')!='unload' and not group.get('ledger')
+            can_lock=(self.model or {}).get('mode')!='unload' and not group.get('ledger') and not row.get('infoOnly')
             if group.get('ledger') and row.get('lockTarget'):can_lock=True
             if can_lock:
                 current=row.get('lockTarget') or group
@@ -403,6 +515,7 @@ class HudView:
                 if transit:self.rect(8,bar_y,barw*transit/need,3,CYAN)
                 if stored:self.rect(8+barw*transit/need,bar_y,barw*stored/need,3,GREEN)
             y+=height+5
+            if row.get('quote'):y+=self.text(8,y,row['quote'],12,MUTED,width=w-20)+6
             if row.get('stock') is None and (self.model or {}).get('mode')!='direct':
                 self.text(8,y-4,'ФК: —',11,MUTED);y+=14
             if row.get('blocked'):
@@ -419,6 +532,12 @@ class HudView:
     def render(self,model,scale=100,width=410,page=0,collapsed=False,height=650):
         from .hud_presenter import project
         self.model=model;self.scale=scale/100;self.physical_width=px(width);self.origin=0;self.canvas=self.body
+        if getattr(self.owner,'nav_active',False):
+            self.select_font()
+            self.minimum_height=self._header(None,{'legacy':False},collapsed)
+            self.tools.pack_forget();self.list_frame.pack_forget();self.footer.pack_forget()
+            self.canvas=self.body
+            return self.minimum_height
         settings=dict(getattr(self.owner,'view_settings',{}));settings['sort']=self.owner.supplier_sort
         packet=(model or {}).get('packet') or {};target=packet.get('target') or {}
         key=(packet.get('accountId'),target.get('system'),str(target.get('marketId')),(model or {}).get('mode'),((model or {}).get('source') or {}).get('id'))

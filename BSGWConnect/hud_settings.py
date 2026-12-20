@@ -8,7 +8,11 @@ FONT='BSGWConnectHUDV2Font'
 
 def font_preference(config):
     value=config.get_str(FONT)
-    return value if value in ('lt-gram','segoe-ui') else 'lt-gram'
+    # Migrate only the retired font value. Keep explicit Segoe UI and every other key.
+    if value=='lt-gram':
+        config.set(FONT,'montserrat')
+        return 'montserrat'
+    return value if value in ('montserrat','segoe-ui') else 'montserrat'
 
 def preferences(config):
     defaults={'radius':30,'ageHours':168,'carriers':'exclude','pad':'auto','planMode':'stops','cargoCapacity':None,'manualCapacity':False}

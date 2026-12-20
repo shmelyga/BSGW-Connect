@@ -1,4 +1,4 @@
-// Generated from dist/colonization-supply.js; SHA256 189f93271fae386315485d66be22f8e7e71e3665c8c5b9afadac4fcbbfd0388f
+// Generated from dist/colonization-supply.js; SHA256 34dab7dda58c9160682ced5d8f97c91d5a8b537d2922de472d84e790d9c3a3c4
 /* BSGW CIC / Market lookup for local construction projects.
  * Read-only community market offers from the existing /api/v1/trade/search endpoint.
  * Results are planning hints, NOT a reservation, live station inventory, or
@@ -103,7 +103,7 @@
         offers(result,config&&config.policy==="v31"?1000:50).forEach(function(order){
           var key=stationKey(order),site=candidates.get(key);
           if(!site){site={key:key,system:order.system,station:order.station,station_type:order.station_type,
-            pad:order.pad,distance_ly:order.distance_ly,xyz:order.xyz,goods:new Map()};candidates.set(key,site);}
+            market_id:order.market_id,pad:order.pad,distance_ly:order.distance_ly,xyz:order.xyz,goods:new Map()};candidates.set(key,site);}
           if(!site.goods.has(r.id))site.goods.set(r.id,{volume:Math.floor(order.volume),price:order.price,
             reported_at:order.reported_at});
           site.distance_ly=Math.min(site.distance_ly,order.distance_ly);
@@ -141,7 +141,13 @@
     function tier(st){
       if(!config||config.policy!=="v31")return 0;
       var type=text(st.station_type).toLowerCase();
-      return /carrier/.test(type)?2:/planetary|surface|settlement/.test(type)?1:/orbis|coriolis|ocellus|outpost|mega.?ship|asteroid|starport|orbital/.test(type)?0:1;
+      var here=String(config.currentMarketId||"");
+      if(/^[1-9][0-9]*$/.test(here)&&here===String(st.market_id))return 0;
+      if(/carrier/.test(type))return 5;
+      var local=text(config.reference).toLowerCase()===text(st.system).toLowerCase();
+      var ground=/crater|planetary|surface|settlement/.test(type)||
+        !/orbis|coriolis|ocellus|outpost|mega.?ship|asteroid|starport|orbital/.test(type);
+      return (local?1:3)+(ground?1:0);
     }
     while(v31||picked.length<maxStations){
       // A pinned lower-tier port must not absorb unrelated goods. Determine
